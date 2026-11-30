@@ -522,3 +522,12 @@ html,body{overflow-x:hidden}
 .pt-o{text-align:left;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);font:500 15px var(--f-ui);cursor:pointer}
 .pt-o.ok{border-color:var(--good);background:var(--good-soft)}.pt-o.bad{border-color:var(--again);background:var(--bad-soft,var(--sunk))}
 .pt-why{margin-top:6px;line-height:1.45}
+/* ---------- v30: jedno tlačítko (žebříky) ---------- */
+.zb .zb-n{font-size:20px;margin:4px 0 8px}
+.zb .zb-t{font-size:16.5px;line-height:1.55}
+.zb .zb-v{background:var(--sunk);border-radius:12px;padding:10px 14px;margin-top:4px}
+.zb .zb-q{font-size:20px;margin:6px 0 4px}
+.zb-o{pointer-events:none}
+.zb-res{font-weight:600;margin:10px 0 2px}.zb-res.ok{color:var(--good)}.zb-res.bad{color:var(--again)}
+.zb-msg{margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);font-size:14.5px}
+.zb-foot{text-align:center;margin:4px 0 8px}

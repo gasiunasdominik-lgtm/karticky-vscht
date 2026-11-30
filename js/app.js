@@ -1,5 +1,6 @@
 // Kotva – appka na učení VŠCHT: plán, výklad, krokované příklady, denní periodická tabulka. Offline PWA, sync s Google Sheetem přes Apps Script.
 import { initPT } from './tabulka.js';
+import { initZeb } from './zebrik.js';
 // Data: cards.json (build_study.py) a semestr.json (semestr_export.py) ze složky 3_VŠCHT; stav v localStorage + fronta změn.
 
 // ---------- FSRS-4.5 (výchozí parametry)
@@ -91,6 +92,7 @@ function payloadFor(key) {
   if (key === 'done') return JSON.stringify(done);
   if (key === 'srs_DIAG') return JSON.stringify(diag);
   if (key === 'srs_PT') return PT ? PT.payload() : '{}';
+  if (key === 'srs_ZEB') return ZB ? ZB.payload() : '{}';
   const sh = key.slice(4), part = {};
   for (const [id, v] of Object.entries(srs)) if (shardOf(id) === sh) part[id] = v;
   return JSON.stringify(part);
@@ -110,6 +112,8 @@ async function pull(cfg) {
       ls.set('k_diag', diag);
     } else if (key === 'srs_PT') {
       if (PT && PT.merge(v)) changed = true;
+    } else if (key === 'srs_ZEB') {
+      if (ZB && ZB.merge(v)) changed = true;
     } else if (key.startsWith('srs_')) {
       for (const [id, r] of Object.entries(v)) { const m = mergeRec(srs[id], r); if (m !== srs[id]) { srs[id] = m; changed = true; } }
     }
@@ -268,6 +272,8 @@ function renderVic() {
   if (document.activeElement !== $('syTok')) $('syTok').value = c.token || '';
   const va = $('vAdapt'); if (va) {
     va.textContent = ''; va.appendChild(el('h2', null, 'Jak ti to vysvětluju'));
+    { const jed = set.styl !== 'bloky'; va.appendChild(el('p', 'note', jed ? 'Učit: jedno tlačítko – malé kroky od základů, dál až po 2 správných za sebou.' : 'Učit: bloky podle plánu (původní styl).'));
+      const b = el('button', 'ghost', jed ? 'Přepnout na bloky podle plánu' : 'Přepnout na jedno tlačítko'); b.type = 'button'; b.onclick = () => { set.styl = jed ? 'bloky' : 'jedno'; set.ts = Date.now(); ls.set('k_set', set); dirty.add('meta'); schedulePush(); renderVic(); toast('Přepnuto'); }; va.appendChild(b); }
     const rows = SUBJS.map(s => { const ts = UT.filter(t => t.s === s && (diag[t.id] || {}).dl); return ts.length ? `${SUBJN[s]}: ${DLN[Math.round(ts.reduce((a, t) => a + diag[t.id].dl, 0) / ts.length)]}` : null; }).filter(Boolean);
     va.appendChild(el('p', 'note', rows.length ? rows.join(' · ') : 'Zatím výchozí: kroky + podrobně na rozbalení. Mění se samo podle toho, kolikrát nerozumíš kroku a jak rychle příklady zvládáš.'));
     const L = ls.get('k_chybi', []);
@@ -281,7 +287,7 @@ function renderVic() {
 // diag[tid] = { st, lv, h:[[den, id, g]], nx, up, ts } · st: 'B' nebráno · 'X' nerozumím · 1 neumím · 2 zhruba · 3 skoro · 4 umím
 // témata, která Dominik nedělá (v PCP místo Excelu čistě MATLAB) – vyřazená z Učit, Plánu, Mapy i dluhu
 const NEDELAM = /^Excel\b/i;
-let UC = null, UT = [], UBY = {}, diag = {}, UQ = null, UOPEN = null, OBS = {}, PT = null;
+let UC = null, UT = [], UBY = {}, diag = {}, UQ = null, UOPEN = null, OBS = {}, PT = null, ZB = null;
 let UCTX = { min: 25, kde: 'doma', ts: 0, ...ls.get('k_uctx', {}) };
 const STN = { 0: 'neověřeno', B: 'nebráno', X: 'nerozumím', 1: 'neumím', 2: 'zhruba', 3: 'skoro', 4: 'umím' };
 const STC = { 0: 'u-0', B: 'u-b', X: 'u-x', 1: 'u-1', 2: 'u-2', 3: 'u-3', 4: 'u-4' };
@@ -524,6 +530,7 @@ function renderUcit() {
   if (!UC) return;
   const box = $('uMain'); box.textContent = ''; box.classList.add('fresh'); delete box.dataset.si;
   if (UQ) return drawUQ();
+  if (ZB && ZB.has() && set.styl !== 'bloky') return ZB.draw(box);     // jedno tlačítko (výchozí)
   logDebt();
   const ctx = autoCtx(), p = plan(ctx);
   // 1) sprint nebo nejbližší test jednou větou
@@ -1032,7 +1039,9 @@ if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtl && !reloaded && !UQ) { reloaded = true; location.reload(); } });
   navigator.serviceWorker.register('./sw.js').then(r => { r.update(); document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update(); }); });
 }
-Promise.all([fetch('cards.json').then(r => r.json()), fetch('semestr.json').then(r => r.json()), fetch('uceni.json').then(r => r.json()).catch(() => null)]).then(([d, sm, uc]) => {
+Promise.all([fetch('cards.json').then(r => r.json()), fetch('semestr.json').then(r => r.json()), fetch('uceni.json').then(r => r.json()).catch(() => null), fetch('zebriky.json').then(r => r.json()).catch(() => [])]).then(([d, sm, uc, zb]) => {
+  ZB = initZeb(zb || [], { el, H, btns, ls, today, toast, save: () => { dirty.add('srs_ZEB'); persist(); schedulePush(); }, redraw: () => renderUcit(),
+    extra: box => { if (PT && !PT.doneToday()) { const b = el('button', 'ghost uwide', `Denní tabulka (~3 min) · série ${PT.streak()}`); b.type = 'button'; b.onclick = startPT; box.appendChild(b); } } });
   if (uc) { UC = uc; UT = uc.topics.filter(t => !NEDELAM.test(t.n)); UBY = Object.fromEntries(UT.map(t => [t.id, t])); }
   DATA = d; SEM = sm; CARDS = d.cards; BYID = Object.fromEntries(CARDS.map(c => [c.id, c])); W1 = isoToDay(d.w1);
   const tm = new Map();

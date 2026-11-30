@@ -287,7 +287,7 @@ function renderVic() {
 // diag[tid] = { st, lv, h:[[den, id, g]], nx, up, ts } · st: 'B' nebráno · 'X' nerozumím · 1 neumím · 2 zhruba · 3 skoro · 4 umím
 // témata, která Dominik nedělá (v PCP místo Excelu čistě MATLAB) – vyřazená z Učit, Plánu, Mapy i dluhu
 const NEDELAM = /^Excel\b/i;
-let UC = null, UT = [], UBY = {}, diag = {}, UQ = null, UOPEN = null, OBS = {}, PT = null, ZB = null;
+let UC = null, UT = [], UBY = {}, diag = {}, UQ = null, UOPEN = null, OBS = {}, PT = null, ZB = null, UPLAN = false;
 let UCTX = { min: 25, kde: 'doma', ts: 0, ...ls.get('k_uctx', {}) };
 const STN = { 0: 'neověřeno', B: 'nebráno', X: 'nerozumím', 1: 'neumím', 2: 'zhruba', 3: 'skoro', 4: 'umím' };
 const STC = { 0: 'u-0', B: 'u-b', X: 'u-x', 1: 'u-1', 2: 'u-2', 3: 'u-3', 4: 'u-4' };
@@ -530,7 +530,8 @@ function renderUcit() {
   if (!UC) return;
   const box = $('uMain'); box.textContent = ''; box.classList.add('fresh'); delete box.dataset.si;
   if (UQ) return drawUQ();
-  if (ZB && ZB.has() && set.styl !== 'bloky') return ZB.draw(box);     // jedno tlačítko (výchozí)
+  if (ZB && ZB.has() && set.styl !== 'bloky' && !UPLAN && ZB.draw(box) !== false) return;     // jedno tlačítko (výchozí)
+  if (UPLAN) { const b = el('button', 'ghost uwide', '‹ Zpět na jedno tlačítko'); b.type = 'button'; b.onclick = () => { UPLAN = false; renderUcit(); }; box.appendChild(b); }
   logDebt();
   const ctx = autoCtx(), p = plan(ctx);
   // 1) sprint nebo nejbližší test jednou větou
@@ -1041,7 +1042,9 @@ if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
 }
 Promise.all([fetch('cards.json').then(r => r.json()), fetch('semestr.json').then(r => r.json()), fetch('uceni.json').then(r => r.json()).catch(() => null), fetch('zebriky.json').then(r => r.json()).catch(() => [])]).then(([d, sm, uc, zb]) => {
   ZB = initZeb(zb || [], { el, H, btns, ls, today, toast, save: () => { dirty.add('srs_ZEB'); persist(); schedulePush(); }, redraw: () => renderUcit(),
-    extra: box => { if (PT && !PT.doneToday()) { const b = el('button', 'ghost uwide', `Denní tabulka (~3 min) · série ${PT.streak()}`); b.type = 'button'; b.onclick = startPT; box.appendChild(b); } } });
+    prio: z => { const b = budget(z.s); return b ? b.dd : 999; },
+    extra: box => { const o = el('button', 'ghost uwide', 'Ostatní předměty podle plánu ›'); o.type = 'button'; o.onclick = () => { UPLAN = true; renderUcit(); window.scrollTo({ top: 0 }); }; box.appendChild(o);
+      if (PT && !PT.doneToday()) { const b = el('button', 'ghost uwide', `Denní tabulka (~3 min) · série ${PT.streak()}`); b.type = 'button'; b.onclick = startPT; box.appendChild(b); } } });
   if (uc) { UC = uc; UT = uc.topics.filter(t => !NEDELAM.test(t.n)); UBY = Object.fromEntries(UT.map(t => [t.id, t])); }
   DATA = d; SEM = sm; CARDS = d.cards; BYID = Object.fromEntries(CARDS.map(c => [c.id, c])); W1 = isoToDay(d.w1);
   const tm = new Map();

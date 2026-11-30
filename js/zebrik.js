@@ -9,7 +9,7 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
   let V = null;   // aktuální zobrazení: { z, i, mode: 'learn'|'q'|'fb', u, ok, rev, t0 }
   const due = () => { const out = []; for (const z of Z) z.k.forEach((s, i) => { const r = st(k(z, i)); if (r.m && r.nx <= A.today()) out.push({ z, i }); }); return out; };
   const curOf = z => { const i = z.k.findIndex((s, i) => !st(k(z, i)).m); return i < 0 ? null : i; };
-  const active = () => Z.find(z => curOf(z) != null);
+  const active = () => [...Z].sort((a, b) => (A.prio ? A.prio(a) - A.prio(b) : 0)).find(z => curOf(z) != null);
   const today = () => S.days[A.today()] || 0, streak = () => { let n = 0, d = A.today() - (today() ? 0 : 1); while (S.days[d]) { n++; d--; } return n; };
   function pickItem(z, i, avoid) { const U = z.k[i].u; const c = U.filter((u, j) => j !== avoid); const L = c.length ? c : U; const u = L[Math.random() * L.length | 0]; return U.indexOf(u); }
   function nextView() {
@@ -39,7 +39,7 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
   }
   function draw(box) {
     if (!V || (V.mode !== 'fb' && V.mode !== 'learn' && !V.z)) nextView();
-    if (!V) { const c = A.el('div', 'card ucard zb'); c.append(A.el('h2', null, 'Všechno zvládnuté'), A.el('p', 'note', 'Na dnes nic dalšího. Opakování přijde samo.')); box.appendChild(c); A.extra(box); return; }
+    if (!V) return false;                       // žebříky hotové → appka ukáže bloky podle plánu
     const { z, i } = V, s = z.k[i], c = A.el('div', 'card ucard zb');
     c.appendChild(A.el('div', 'meta', `${z.n} · krok ${i + 1}/${z.k.length}${V.rev ? ' · opakování' : ''}`));
     if (V.mode === 'learn') {

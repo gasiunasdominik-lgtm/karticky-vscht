@@ -1,7 +1,7 @@
 {
-  "name": "Studium VŠCHT",
-  "short_name": "VŠCHT",
-  "description": "Plán semestru a opakovací kartičky – VŠCHT ZS 2026/27",
+  "name": "Kotva – učení VŠCHT",
+  "short_name": "Kotva",
+  "description": "Učení na VŠCHT: plán, výklad, krokované příklady a denní periodická tabulka",
   "lang": "cs",
   "start_url": "./#ucit",
   "scope": "./",

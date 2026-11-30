@@ -503,3 +503,22 @@ select{width:100%;text-overflow:ellipsis}
 .row>select,.row>input[type=text],.row>input[type=url]{flex:1 1 12em}
 html,body{overflow-x:hidden}
 @supports (overflow-x:clip){html,body{overflow-x:clip}}
+
+/* ---------- v28: upozornění, krokované příklady, denní tabulka ---------- */
+.ualerts{display:grid;gap:6px;padding:12px 14px;border-radius:16px;background:var(--surface);box-shadow:var(--sh-1,none);font-size:13.5px}
+.ualerts b{font-weight:600}.ualerts span{color:var(--muted)}
+.upt{border:1.5px dashed color-mix(in srgb,var(--accent) 45%,transparent)}
+.usteps{margin:6px 0 0;padding-left:22px;display:grid;gap:10px}
+.usteps li{padding-left:4px}
+.usteps li.cur{border-left:3px solid var(--accent);padding-left:10px;margin-left:-13px}
+.udeep{background:var(--sunk);border-radius:12px;padding:8px 12px;margin-top:6px;font-size:.96em}
+.pt-grid{display:grid;grid-template-columns:repeat(18,minmax(0,1fr));gap:2px;margin:10px 0;width:100%}
+.pt-c{aspect-ratio:1;min-width:0;border:0;border-radius:4px;padding:0;font:600 clamp(7px,2.4vw,12px) var(--f-ui);color:var(--ink);display:grid;place-items:center;cursor:pointer}
+.pt-e{background:transparent;cursor:default}
+.b-s{background:color-mix(in srgb,#d9534f 22%,var(--surface))}.b-p{background:color-mix(in srgb,#e0a030 24%,var(--surface))}.b-d{background:color-mix(in srgb,#3b82c4 22%,var(--surface))}
+.pt-c:disabled{cursor:default;opacity:1}
+.pt-ok{background:var(--good)!important;color:#fff}.pt-bad{background:var(--again)!important;color:#fff}.pt-hl{background:var(--accent)!important;color:#fff;outline:2px solid var(--accent);outline-offset:1px}
+.pt-opts{display:grid;gap:8px;margin-top:8px}
+.pt-o{text-align:left;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--surface);color:var(--ink);font:500 15px var(--f-ui);cursor:pointer}
+.pt-o.ok{border-color:var(--good);background:var(--good-soft)}.pt-o.bad{border-color:var(--again);background:var(--bad-soft,var(--sunk))}
+.pt-why{margin-top:6px;line-height:1.45}

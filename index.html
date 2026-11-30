@@ -8,8 +8,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="VŠCHT">
-<title>Studium VŠCHT</title>
+<meta name="apple-mobile-web-app-title" content="Kotva">
+<title>Kotva</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -24,7 +24,7 @@
 </head>
 <body>
 <header class="top"><div class="wrap">
-  <div class="brand"><span class="stack" aria-hidden="true"><i></i><i></i><i></i></span>Studium</div>
+  <div class="brand"><span class="stack" aria-hidden="true"><i></i><i></i><i></i></span>Kotva</div>
   <span class="chip" id="wkChip">týden –</span>
   <button class="chip" id="syncChip" type="button" title="Synchronizovat teď">načítám…</button>
 </div></header>
@@ -53,6 +53,7 @@
 <!-- ===== VÍC ===== -->
 <section data-tab="vic" class="col" hidden>
   <div class="panel"><h2>Další</h2><div class="row"><button class="ghost" type="button" data-go="predmety">Předměty a termíny</button></div></div>
+  <div class="panel" id="vAdapt"></div>
   <div class="panel">
     <div class="ph"><h2>Úkoly</h2><span class="note" id="todoSum"></span></div>
     <ul class="todo" id="todo"></ul>

@@ -1,4 +1,5 @@
-// Studium VŠCHT – plán semestru + opakovací kartičky (FSRS). Offline PWA, sync s Google Sheetem přes Apps Script.
+// Kotva – appka na učení VŠCHT: plán, výklad, krokované příklady, denní periodická tabulka. Offline PWA, sync s Google Sheetem přes Apps Script.
+import { initPT } from './tabulka.js';
 // Data: cards.json (build_study.py) a semestr.json (semestr_export.py) ze složky 3_VŠCHT; stav v localStorage + fronta změn.
 
 // ---------- FSRS-4.5 (výchozí parametry)
@@ -89,6 +90,7 @@ function payloadFor(key) {
   if (key === 'meta') return JSON.stringify({ log, set });
   if (key === 'done') return JSON.stringify(done);
   if (key === 'srs_DIAG') return JSON.stringify(diag);
+  if (key === 'srs_PT') return PT ? PT.payload() : '{}';
   const sh = key.slice(4), part = {};
   for (const [id, v] of Object.entries(srs)) if (shardOf(id) === sh) part[id] = v;
   return JSON.stringify(part);
@@ -106,6 +108,8 @@ async function pull(cfg) {
     } else if (key === 'srs_DIAG') {
       for (const [id, r] of Object.entries(v)) if (!diag[id] || (r.ts || 0) > (diag[id].ts || 0)) { diag[id] = r; changed = true; }
       ls.set('k_diag', diag);
+    } else if (key === 'srs_PT') {
+      if (PT && PT.merge(v)) changed = true;
     } else if (key.startsWith('srs_')) {
       for (const [id, r] of Object.entries(v)) { const m = mergeRec(srs[id], r); if (m !== srs[id]) { srs[id] = m; changed = true; } }
     }
@@ -262,6 +266,14 @@ function renderVic() {
   const c = ls.get('k_sync', {}) || {};
   if (document.activeElement !== $('syUrl')) $('syUrl').value = c.url || '';
   if (document.activeElement !== $('syTok')) $('syTok').value = c.token || '';
+  const va = $('vAdapt'); if (va) {
+    va.textContent = ''; va.appendChild(el('h2', null, 'Jak ti to vysvětluju'));
+    const rows = SUBJS.map(s => { const ts = UT.filter(t => t.s === s && (diag[t.id] || {}).dl); return ts.length ? `${SUBJN[s]}: ${DLN[Math.round(ts.reduce((a, t) => a + diag[t.id].dl, 0) / ts.length)]}` : null; }).filter(Boolean);
+    va.appendChild(el('p', 'note', rows.length ? rows.join(' · ') : 'Zatím výchozí: kroky + podrobně na rozbalení. Mění se samo podle toho, kolikrát nerozumíš kroku a jak rychle příklady zvládáš.'));
+    const L = ls.get('k_chybi', []);
+    va.appendChild(el('p', 'note', L.length ? `${L.length} míst, kde jsi nerozuměl kroku a podrobné vysvětlení chybí. Doplní se při příští aktualizaci obsahu (pošli mi seznam).` : 'Zatím žádné místo, kde by chybělo podrobné vysvětlení.'));
+    if (L.length) { const b = el('button', 'ghost', 'Zkopírovat seznam'); b.type = 'button'; b.onclick = async () => { const txt = L.map(x => `${x.t} příklad ${x.n}, krok ${x.i + 1}: ${x.x}`).join('\n'); try { await navigator.clipboard.writeText(txt); toast('Zkopírováno'); } catch { toast('Kopírování nejde – vyfoť seznam'); } }; va.appendChild(b); }
+  }
   $('genMsg').textContent = `${UT.length} témat k učení (${UC && UC.gen || '?'}) a plán semestru (${SEM.gen}) ze složky 3_VŠCHT.`;
 }
 
@@ -269,7 +281,7 @@ function renderVic() {
 // diag[tid] = { st, lv, h:[[den, id, g]], nx, up, ts } · st: 'B' nebráno · 'X' nerozumím · 1 neumím · 2 zhruba · 3 skoro · 4 umím
 // témata, která Dominik nedělá (v PCP místo Excelu čistě MATLAB) – vyřazená z Učit, Plánu, Mapy i dluhu
 const NEDELAM = /^Excel\b/i;
-let UC = null, UT = [], UBY = {}, diag = {}, UQ = null, UOPEN = null, OBS = {};
+let UC = null, UT = [], UBY = {}, diag = {}, UQ = null, UOPEN = null, OBS = {}, PT = null;
 let UCTX = { min: 25, kde: 'doma', ts: 0, ...ls.get('k_uctx', {}) };
 const STN = { 0: 'neověřeno', B: 'nebráno', X: 'nerozumím', 1: 'neumím', 2: 'zhruba', 3: 'skoro', 4: 'umím' };
 const STC = { 0: 'u-0', B: 'u-b', X: 'u-x', 1: 'u-1', 2: 'u-2', 3: 'u-3', 4: 'u-4' };
@@ -477,6 +489,37 @@ function dayPlan() {
 }
 
 // ----- obrazovka Učit
+// ----- přizpůsobení: hloubka vysvětlení (1 stručně · 2 kroky + „podrobně“ na rozbalení · 3 vše rozepsané), rychlost, chybějící vysvětlení
+const QSLOW = 20, PMIN = { 1: 3, 2: 6, 3: 10, 4: 15 };
+function depthOf(t) {
+  const d = (diag[t.id] || {}).dl; if (d) return d;
+  const ds = UT.filter(x => x.s === t.s && (diag[x.id] || {}).dl).map(x => diag[x.id].dl);
+  return ds.length ? Math.round(ds.reduce((a, b) => a + b, 0) / ds.length) : 2;
+}
+const DLN = { 1: 'stručně', 2: 'kroky + podrobně na rozbalení', 3: 'všechno rozepsané' };
+function noteMissing(t, n, i, txt) {
+  const L = ls.get('k_chybi', []); if (L.some(x => x.t === t.id && x.n === n && x.i === i)) return;
+  L.push({ t: t.id, n, i, x: plainT(txt).slice(0, 140), d: today() }); ls.set('k_chybi', L.slice(-200));
+}
+function solSteps(p) {
+  const split = h => { if (!h) return []; const d = document.createElement('div'); d.innerHTML = h; const li = [...d.querySelectorAll(':scope > ol > li')]; return li.length ? li.map(x => x.innerHTML) : [...d.children].map(x => x.outerHTML).filter(Boolean); };
+  const a = split(p.s), b = split(p.d);
+  return (a.length ? a : [p.s || '']).map((t, i) => ({ t, d: b[i] || '' }));
+}
+function alerts() {
+  const out = [];
+  for (const s of SUBJS) { const b = budget(s); if (!b || b.dd > 14) continue; const rd = readiness(s, b.nt.day), nic = rd.filter(x => x.k === 'nic').length, uc = rd.filter(x => x.k === 'uceni').length; if (nic + uc) out.push([`${SUBJN[s]} ${b.nt.n} ${inDays(b.dd)}`, `${nic ? nic + ' témat ještě vůbec' : ''}${nic && uc ? ', ' : ''}${uc ? uc + ' jen po výkladu' : ''}`]); }
+  const od = UT.filter(t => { const r = diag[t.id]; return r && r.nx && r.nx < today() && taught(t); }).length; if (od) out.push(['Opakování po termínu', `${od} témat – appka je zařadí do bloků`]);
+  const xx = UT.filter(t => stOf(t) === 'X').length; if (xx) out.push(['Nerozumíš', `${xx} témat – začnu je vysvětlením od začátku`]);
+  const ch = ls.get('k_chybi', []).length; if (ch) out.push(['Chybí podrobnější vysvětlení', `${ch} míst, kde jsi nerozuměl kroku – seznam je ve Víc`]);
+  return out;
+}
+function startPT() { UQ = { mode: 'pt' }; PT.start(() => { UQ = null; renderUcit(); syncNow(false); }, () => { drawUQ(); window.scrollTo({ top: 0 }); }); drawUQ(); window.scrollTo({ top: 0 }); }
+function ptCard() {
+  const c = el('div', 'unow upt'); const top = el('div', 'row'); top.append(el('span', 'kolej', 'denní rozcvička'), el('span', 'note', `~3 min · série ${PT.streak()} · umíš ${PT.known()}/${PT.total}`));
+  c.append(top, el('h2', null, 'Periodická tabulka'), el('div', 'note', 'Kam patří prvek, který prvek je kde, elektronové konfigurace atomů a iontů. Co nevíš, přijde znovu dřív.'));
+  const b = el('button', 'primary', 'Začít tabulku'); b.type = 'button'; b.onclick = startPT; c.appendChild(b); return c;
+}
 function renderUcit() {
   if (!UC) return;
   const box = $('uMain'); box.textContent = ''; box.classList.add('fresh'); delete box.dataset.si;
@@ -494,6 +537,9 @@ function renderUcit() {
     const near = SUBJS.map(s => ({ s, b: budget(s) })).filter(x => x.b).sort((a, b) => a.b.dd - b.b.dd)[0];
     if (near) box.appendChild(el('div', 'uhead', `${SUBJN[near.s]} · ${near.b.nt.n} ${inDays(near.b.dd)} — ${near.b.ph.n}`));
   }
+  const al = alerts();
+  if (al.length) { const a = el('div', 'ualerts'); for (const [h, t] of al.slice(0, 4)) { const r = el('div'); r.append(el('b', null, h), el('span', null, ' · ' + t)); a.appendChild(r); } box.appendChild(a); }
+  if (PT && !PT.doneToday()) box.appendChild(ptCard());
   // 2) kontext (kde, kolik času)
   const cx = el('details', 'uctx'); const sm = el('summary');
   sm.textContent = `${KDE[ctx.kde]} · ${ctx.min} min${ctx.auto ? ' · podle rozvrhu' : ''} ▾`; cx.appendChild(sm);
@@ -522,6 +568,7 @@ function renderUcit() {
   }
   // 4) dnešní plán jednou řádkou + nová látka k ověření
   const dp = dayPlan(), tot = dp.filter(x => x.b.t !== 'cesta').reduce((a, x) => a + (mins(x.b.b) - mins(x.b.a)), 0);
+  if (PT && PT.doneToday()) { const b = el('button', 'ghost uwide', `Tabulka dnes hotová ✓ · série ${PT.streak()} · ještě jedno kolo ›`); b.type = 'button'; b.onclick = startPT; box.appendChild(b); }
   if (dp.length) { const b = el('button', 'ghost uwide', `Dnes ještě ${dp.length} ${dp.length === 1 ? 'blok' : dp.length < 5 ? 'bloky' : 'bloků'} · ${fmtMin(tot)} učení ›`); b.type = 'button'; b.onclick = () => go('plan'); box.appendChild(b); }
 }
 
@@ -751,7 +798,8 @@ async function startLearn(t, ctx, review) {
     if (o.an) steps.push({ k: 'c', title: 'Představ si to takhle', html: o.an, an: true });
     const ex = z.kratce ? excerpt(t.id, o.jadro, base.slice(0, 3)) : '';
     if (ex) steps.push({ k: 'c', title: 'Krátce – přesně to, na co se pak zeptám', html: ex, full: o.jadro, kq: base.slice(0, 3) });   // krátký blok: jen úseky k otázkám, celý výklad na rozbalení
-    else { C('Výklad – přečti, schémata si prohlédni', 'jadro'); if (steps.length) steps[steps.length - 1].kq = base.slice(0, z.papir ? 2 : 3); if (!short && !z.kratce) C('Takhle to vypadá v testu – projdi postup', 'rp'); }
+    else if (o.od0 && (depthOf(t) >= 3 || stOf(t) === 'X')) { C('Od úplného začátku', 'od0'); C('Výklad – teď to samé přesněji', 'jadro'); if (steps.length) steps[steps.length - 1].kq = base.slice(0, z.papir ? 2 : 3); }
+    else { C('Výklad – přečti, schémata si prohlédni', 'jadro'); if (steps.length) { steps[steps.length - 1].kq = base.slice(0, z.papir ? 2 : 3); steps[steps.length - 1].od0 = o.od0; } if (!short && !z.kratce) C('Takhle to vypadá v testu – projdi postup', 'rp'); }
     if (z.papir) { X(1, 2); Q(2, base); } else Q(3, base);            // otázky jen z toho, co právě bylo ve výkladu (první otázky listu = jádro)
   } else if (f === 'cviceni') {
     C('Na co si dát pozor', 'chyby');
@@ -785,6 +833,7 @@ function btns(list) { const g = el('div', 'ugr'); for (const [lab, cls, fn] of l
 function drawUQ() {
   const box = $('uMain'); box.textContent = '';
   const si = `${UQ.mode}:${UQ.ti || 0}:${UQ.step || 0}:${UQ.i || 0}`; box.classList.toggle('fresh', box.dataset.si !== si); box.dataset.si = si;   // animace jen při novém kroku, ne při odkrytí odpovědi
+  if (UQ.mode === 'pt') return PT.draw(box);
   if (UQ.mode === 'diag') {
     const t = UQ.topics[UQ.ti], q = diagQ(t, UQ.step);
     box.appendChild(topBar(`${UQ.ti + 1}/${UQ.n}`, UQ.ti / UQ.n));
@@ -796,7 +845,7 @@ function drawUQ() {
   }
   const t = UQ.t, s = UQ.steps[UQ.i];
   box.appendChild(topBar(UQ.mock ? `Test nanečisto · ${SUBJN[UQ.mock]}` : t.n, UQ.i / UQ.steps.length));
-  const next = () => { UQ.i++; UQ.shown = false; UQ.fb = null; if (UQ.i >= UQ.steps.length) return learnDone(); drawUQ(); window.scrollTo({ top: 0 }); };
+  const next = () => { UQ.i++; UQ.shown = false; UQ.fb = null; UQ.ks = 0; UQ.open = null; UQ.pt0 = null; UQ.helped = false; UQ.qt = null; UQ.think = 0; if (UQ.i >= UQ.steps.length) return learnDone(); drawUQ(); window.scrollTo({ top: 0 }); };
   if (s.k === 'zad') {                                   // zadání bloku: co, s čím, kritérium
     const c = el('div', 'card ucard uzad');
     c.append(el('div', 'meta', UQ.mock ? 'Test nanečisto' : FAZE[UQ.f]), el('h2', null, UQ.mock ? SUBJN[UQ.mock] : t.n));
@@ -807,22 +856,39 @@ function drawUQ() {
   if (s.k === 'c') {
     const c = el('div', 'card ucard ucontent' + (s.an ? ' uan' : '')); c.append(el('div', 'meta', s.title), H('ucont', s.html));
     if (s.kq) { const kc = kotCards(t, s.kq); if (kc.length) c.append(el('div', 'meta', kc.length > 1 ? 'Látky, na které si to pověsíš' : 'Látka, na kterou si to pověsíš'), ...kc); }
+    if (s.od0) { const d = el('details', 'ufb'), sm = el('summary'); sm.textContent = 'Nerozumím – vysvětli od úplného začátku'; d.append(sm); d.ontoggle = () => { if (d.open && d.children.length < 2) { d.append(H('ucont', s.od0)); UQ.nk = (UQ.nk || 0) + 1; } }; c.appendChild(d); }
     if (s.full) { const d = el('details', 'ufb'), sm = el('summary'); sm.textContent = 'Celý výklad (když máš čas)'; d.append(sm); d.ontoggle = () => { if (d.open && d.children.length < 2) d.append(H('ucont', s.full)); }; c.appendChild(d); }
     box.appendChild(c);
     box.appendChild(btns([['Přečteno, dál', 'primary', next]])); return;
   }
   const pt = s.t || t;
-  if (s.k === 'p') {
-    const c = el('div', 'card ucard'); c.append(el('div', 'meta', `${UQ.mock ? pt.n + ' · ' : ''}Příklad ${s.p.n} · spočítej na papír, pak odkryj`), H('q', s.p.z));
-    if (UQ.shown) { c.append(el('div', 'meta', 'Výsledek'), H('a', s.p.r || '—')); if (UQ.shown === 'sol' && s.p.s) c.append(el('div', 'meta', 'Postup krok za krokem'), H('ucont', s.p.s)); }
+  if (s.k === 'p') {                                    // příklad: sám → výsledek, nebo krok za krokem s hloubkou podle toho, jak rozumíš
+    const id = `p:${pt.id}:${s.p.n}`, ST = solSteps(s.p), dl = depthOf(pt); if (!UQ.pt0) UQ.pt0 = Date.now();
+    const c = el('div', 'card ucard'); c.append(el('div', 'meta', `${UQ.mock ? pt.n + ' · ' : ''}Příklad ${s.p.n} · ${UQ.shown === 'guide' ? 'krok za krokem – další krok zkus vždy nejdřív sám' : 'spočítej na papír, pak odkryj'}`), H('q', s.p.z));
+    if (UQ.shown === true) c.append(el('div', 'meta', 'Výsledek'), H('a', s.p.r || '—'));
+    if (UQ.shown === 'guide') {
+      const ol = el('ol', 'usteps');
+      ST.forEach((x, i) => {
+        if (i >= UQ.ks) return; const li = el('li', i === UQ.ks - 1 ? 'cur' : ''); li.appendChild(H('ucont', x.t));
+        const op = UQ.open && UQ.open.has(i);
+        if (x.d) { if (dl >= 3 || op) li.appendChild(H('ucont udeep', x.d)); else if (dl >= 2) { const d = el('details', 'ufb'), sm = el('summary'); sm.textContent = 'Podrobně a proč'; d.append(sm, H('ucont udeep', x.d)); li.appendChild(d); } }
+        else if (op && UQ.o) { const ex = excerpt(pt.id, UQ.o.jadro, [{ q: x.t, a: x.t }]); li.append(el('div', 'meta', 'Rozepsaný krok tu zatím není – místo z výkladu, které k němu patří (zapsal jsem si ho, doplní se)'), H('ucont udeep', ex || UQ.o.od0 || UQ.o.jadro || '')); }
+        ol.appendChild(li);
+      });
+      c.append(el('div', 'meta', `Postup ${Math.min(UQ.ks, ST.length)}/${ST.length}`), ol);
+      if (UQ.ks >= ST.length) c.append(el('div', 'meta', 'Výsledek'), H('a', s.p.r || '—'));
+    }
     box.appendChild(c);
-    const id = `p:${pt.id}:${s.p.n}`;
-    box.appendChild(!UQ.shown ? btns([['Ukázat výsledek', 'primary', () => { UQ.shown = true; drawUQ(); }], ['Nevím, jak začít – ukaž postup', 'ghost', () => { UQ.shown = 'sol'; rec(pt, id, 1); UQ.gs.push(1); drawUQ(); }]])
-      : UQ.shown === 'sol' ? btns([['Prošel jsem postup, dál', 'primary', next]])
-        : btns([['Vyšlo', 'g3', () => { rec(pt, id, 3); UQ.gs.push(3); next(); }], ['Nevyšlo – ukaž postup', 'g1', () => { rec(pt, id, 1); UQ.gs.push(1); UQ.shown = 'sol'; drawUQ(); }]]));
+    const fin = g => { if (g === 3) { const m = (Date.now() - UQ.pt0) / 60000, lim = (PMIN[s.lv] || 8) * 1.5; if (m > lim && !UQ.mock) { g = 2; toast(`Vyšlo, ale za ${Math.round(m)} min – zařadím ho znovu dřív`); } else if (!UQ.helped) UQ.fastOk = (UQ.fastOk || 0) + 1; } rec(pt, id, g); UQ.gs.push(g); next(); };
+    const guide = () => { UQ.shown = 'guide'; UQ.ks = 1; UQ.helped = true; drawUQ(); };
+    box.appendChild(!UQ.shown ? btns([['Mám výsledek – zkontrolovat', 'primary', () => { UQ.shown = true; drawUQ(); }], ['Nevím, jak začít – veď mě po krocích', 'ghost', guide]])
+      : UQ.shown === true ? btns([['Vyšlo', 'g3', () => fin(3)], ['Nevyšlo – projdi se mnou postup', 'g1', guide]])
+        : UQ.ks < ST.length ? btns([['Rozumím – další krok', 'primary', () => { UQ.ks++; drawUQ(); }], ['Tomuhle kroku nerozumím', 'ghost', () => { (UQ.open = UQ.open || new Set()).add(UQ.ks - 1); UQ.nk = (UQ.nk || 0) + 1; if (!ST[UQ.ks - 1].d) noteMissing(pt, s.p.n, UQ.ks - 1, ST[UQ.ks - 1].t); drawUQ(); }]])
+          : btns([['Prošel jsem postup, dál', 'primary', () => fin(1)]]));
     return;
   }
-  const q = s.q, c = el('div', 'card ucard'); c.append(el('div', 'meta', q.c ? `${q.c} · odpověz sám, pak otoč` : 'Odpověz sám, pak otoč'), H('q', q.q));
+  const q = s.q; if (!UQ.shown && !UQ.qt) UQ.qt = Date.now();
+  const c = el('div', 'card ucard'); c.append(el('div', 'meta', q.c ? `${q.c} · odpověz sám, pak otoč` : 'Odpověz sám, pak otoč'), H('q', q.q));
   if (UQ.shown) { if (UQ.fb) c.appendChild(el('div', 'meta', 'Měl jsi odpovědět')); c.appendChild(H('a' + (UQ.fb ? ' uans' : ''), q.a)); }
   if (UQ.shown && !UQ.fb && UQ.o) {                     // kotva: obrázek, na který si odpověď pověsíš (ne před odpovědí, aby ji neprozradil)
     const k = kotFor(KOT[t.id], q); if (k) c.append(el('div', 'meta', 'Látka, na kterou si to pověs'), kotCard(k, t, q));
@@ -832,13 +898,17 @@ function drawUQ() {
     const ex = excerpt(t.id, UQ.o.jadro, [q]), kk = kotFor(KOT[t.id], q);
     if (kk) c.append(el('div', 'meta', 'Látka, na kterou si to pověs'), kotCard(kk, t, q));
     if (ex) c.append(el('div', 'meta', 'Kde to je ve výkladu'), markedDiv(ex, stems(plainT(q.a))));
+    if (UQ.o.od0 && (depthOf(t) >= 3 || UQ.fb === 'X')) c.append(el('div', 'meta', 'Od úplného začátku'), H('ucont', UQ.o.od0));
     const d = el('details', 'ufb'); d.open = !ex && UQ.f === 'uceni'; const sm = el('summary'); sm.textContent = ex ? 'Celý výklad' : 'Proč – výklad k tématu'; d.append(sm, H('ucont', UQ.o.jadro || UQ.o.v0 || ''));
     if (UQ.o.chyby) { const d2 = el('details', 'ufb'); const s2 = el('summary'); s2.textContent = 'Časté chyby'; d2.append(s2, H('ucont', UQ.o.chyby)); c.append(d, d2); } else c.appendChild(d);
   }
   box.appendChild(c);
-  const g = gr => { rec(t, q.id, gr); UQ.gs.push(gr); if (gr <= 1 && !UQ.fb) { UQ.fb = true; UQ.shown = true; drawUQ(); return; } next(); };
+  const g = gr => {
+    if (gr === 3 && UQ.think > QSLOW) { gr = 2; toast(`Věděl, ale ${Math.round(UQ.think)} s přemýšlení – beru jako „zhruba“, přijde dřív`); }
+    if (gr === 0) UQ.nk = (UQ.nk || 0) + 1;
+    rec(t, q.id, gr); UQ.gs.push(gr); if (gr <= 1 && !UQ.fb) { UQ.fb = gr === 0 ? 'X' : true; UQ.shown = true; drawUQ(); return; } next(); };
   box.appendChild(UQ.fb ? btns([['Rozumím, dál', 'primary', next]])
-    : !UQ.shown ? btns([['Ukázat odpověď', 'primary', () => { UQ.shown = true; drawUQ(); }], ['Nerozumím', 'ghost', () => g(0)]])
+    : !UQ.shown ? btns([['Ukázat odpověď', 'primary', () => { UQ.think = (Date.now() - (UQ.qt || Date.now())) / 1000; UQ.shown = true; drawUQ(); }], ['Nerozumím', 'ghost', () => g(0)]])
       : btns([['Věděl jsem', 'g3', () => g(3)], ['Zhruba', 'g2', () => g(2)], ['Nevěděl', 'g1', () => g(1)]]));
 }
 function saveDiag(tid, r) { diag[tid] = { ...r, ts: Date.now() }; ls.set('k_diag', diag); dirty.add('srs_DIAG'); persist(); schedulePush(); }
@@ -877,11 +947,14 @@ function learnDone() {
   else if (pass && r.up !== today()) { lv = Math.min(4, lv + 1); r.up = today(); }
   else if (!pass && bad > ok) lv = Math.max(0, lv - 1);
   const st = lv >= 3 ? 4 : lv === 2 ? 3 : lv === 1 ? 2 : (r.st === 'X' && !ok ? 'X' : 1);
-  saveDiag(t.id, { ...r, lv, st, nx: nextRev(t, lv) });
+  const nk = UQ.nk || 0, fo = UQ.fastOk || 0, dl0 = depthOf(t); let dl = dl0;
+  if (nk >= 2 || (nk >= 1 && bad >= 2)) dl = Math.min(3, dl + 1); else if (!nk && fo >= 2 && pass) dl = Math.max(1, dl - 1);
+  saveDiag(t.id, { ...r, lv, st, dl, nx: nextRev(t, lv) });
+  const dlTxt = dl > dl0 ? ' Příště vysvětluju podrobněji.' : dl < dl0 ? ' Jde ti to – příště stručněji a těžší příklady.' : '';
   const nf = lv <= 0 ? 'znovu učení – s jiným příkladem' : lv <= 2 ? 'cvičení (těžší příklady)' : 'opakování v rozestupu';
   const nd = nextRev(t, lv) - today();
   nxt = pass ? `Splněno. Příště ${inDays(nd)}: ${nf}.` : `Ještě ne. Příště ${inDays(Math.min(nd, 1))}: ${nf}. Výklad a postupy máš v Mapě u tématu.`;
-  blockResult(`${t.n}: ${ok}/${n} správně (potřeba ${Math.ceil(n * 2 / 3)})`, nxt, pass, bi);
+  blockResult(`${t.n}: ${ok}/${n} správně (potřeba ${Math.ceil(n * 2 / 3)})`, nxt + dlTxt, pass, bi);
 }
 function blockResult(head, txt, pass, bad = []) {
   UQ = null; const box = $('uMain'); box.textContent = ''; box.classList.add('fresh'); delete box.dataset.si;
@@ -950,7 +1023,8 @@ window.addEventListener('offline', syncState);
 window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (!UQ && TABS.includes(t) && t !== TAB) go(t); });
 
 // ---------- start
-srs = ls.get('k_srs', {}); diag = ls.get('k_diag', {}); log = ls.get('k_log', {}); set = { ...set, ...ls.get('k_set', {}) }; done = ls.get('k_done', null);
+srs = ls.get('k_srs', {}); diag = ls.get('k_diag', {});
+PT = initPT({ el, H, $, today, btns, ls, save: () => { dirty.add('srs_PT'); persist(); schedulePush(); } }); log = ls.get('k_log', {}); set = { ...set, ...ls.get('k_set', {}) }; done = ls.get('k_done', null);
 if (!done) { done = {}; for (const id of SEED_DONE) done[id] = [true, 1]; persist(); }
 if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
   // nová verze appky: service worker se aktivuje sám (skipWaiting) → jednou přenačíst, ať je vidět hned

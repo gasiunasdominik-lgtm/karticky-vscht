@@ -533,3 +533,4 @@ html,body{overflow-x:hidden}
 .zb-foot{text-align:center;margin:4px 0 8px}
 .zb-ex{margin-top:12px;padding:10px 12px;border-radius:12px;border:1px dashed var(--line);background:var(--surface)}
 .zb .usteps{gap:6px}
+.zb-pap{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0}.zb-pap input{width:90px;font:inherit;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:inherit}

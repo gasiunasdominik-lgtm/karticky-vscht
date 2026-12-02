@@ -13,11 +13,17 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
   const store = () => { A.ls.set(KEY, S); A.save(); };
   const k = (z, i) => `${z.id}:${i}`, st = key => S.st[key] || {};
   let V = null, T = null, P = null;   // P = zápis papírového testu   // V = aktuální úloha žebříku, T = běžící test nanečisto
-  const due = () => { const out = []; for (const z of Z) z.k.forEach((s, i) => { const r = st(k(z, i)); if (r.m && r.nx <= A.today()) out.push({ z, i }); }); return out; };
+  const picked = () => S.pick && Z.find(z => z.id === S.pick);   // ručně zvolený žebřík (přepínač nahoře)
+  const due = () => { const out = []; for (const z of Z) if (!picked() || z === picked()) z.k.forEach((s, i) => { const r = st(k(z, i)); if (r.m && r.nx <= A.today()) out.push({ z, i }); }); return out; };
   const ordOf = z => z.ord || z.k.map((_, i) => i), zak = (z, i) => !!(z.zak && z.zak.includes(i)), need = (z, i) => zak(z, i) ? NEED_Z : NEED;
   const curOf = z => { const i = ordOf(z).find(i => !st(k(z, i)).m); return i == null ? null : i; };
   const sorted = () => [...Z].sort((a, b) => (A.prio ? A.prio(a) - A.prio(b) : 0));
-  const active = () => sorted().find(z => curOf(z) != null);
+  const active = () => { const p = picked(); return p && curOf(p) != null ? p : sorted().find(z => curOf(z) != null); };
+  function chips(box) {
+    if (Z.length < 2) return; const w = A.el('div', 'zb-chips'), cur = (V && V.z) || active();
+    for (const z of sorted()) { const b = A.el('button', 'zb-chip' + (cur === z ? ' on' : ''), z.n.split(' – ')[0]); b.type = 'button'; b.onclick = () => { S.pick = z.id; V = null; T = null; P = null; store(); A.redraw(); }; w.appendChild(b); }
+    box.appendChild(w);
+  }
   const today = () => S.days[A.today()] || 0, streak = () => { let n = 0, d = A.today() - (today() ? 0 : 1); while (S.days[d]) { n++; d--; } return n; };
   const shuf = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
   function pickItem(z, i) {
@@ -203,6 +209,7 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
       if (!Z.some(z => z.casti)) return false;              // nic → appka ukáže bloky podle plánu
       const c = A.el('div', 'card ucard zb'); c.append(A.el('h2', null, 'Žebříky prošlé'), A.el('p', 'note', 'Opakování přijde samo. Teď ověř, jestli to umíš i bez nápověd.')); box.appendChild(c); foot(box); return;
     }
+    chips(box);
     const { z, i } = V, s = z.k[i], c = A.el('div', 'card ucard zb'), r = st(k(z, i));
     c.appendChild(A.el('div', 'meta', `${z.n} · krok ${ordOf(z).indexOf(i) + 1}/${z.k.length}${zak(z, i) ? ' · základ' : ''}${V.rev ? ' · opakování' : r.ok ? ` · ${r.ok}/${need(z, i)}` : ''}`));
     if (V.mode === 'learn') {
@@ -245,6 +252,15 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
   }
   return {
     has: () => Z.length > 0, draw,
+    pick(id) { S.pick = id; V = null; T = null; P = null; store(); }, picked: () => (picked() || active() || {}).id,
+    // přehled pro Mapu a Plán: pokrok po částech testu, opakování, poslední testy, další krok
+    summary: () => sorted().map(z => {
+      const m = i => !!st(k(z, i)).m, L = S.tests.filter(t => t.z === z.id), cur = curOf(z);
+      return { id: z.id, n: z.n, s: z.s, test: z.test, plan: z.plan || [], tot: z.k.length, done: z.k.filter((_, i) => m(i)).length,
+        dueN: due().filter(x => x.z === z).length, next: cur == null ? null : z.k[cur].n,
+        parts: [...(z.casti || [])].sort((a, b) => a.n.localeCompare(b.n)).map(c => ({ n: c.n, b: c.b, tot: c.k.length, done: c.k.filter(m).length })),
+        lp: L.filter(t => t.pap).slice(-1)[0], lm: L.filter(t => !t.pap).slice(-1)[0] };
+    }),
     payload: () => JSON.stringify(S),
     merge(v) { let ch = false; for (const [key, r] of Object.entries(v.st || {})) if (!S.st[key] || (r.ts || 0) > (S.st[key].ts || 0)) { S.st[key] = r; ch = true; } for (const d in v.days || {}) if ((v.days[d] || 0) > (S.days[d] || 0)) { S.days[d] = v.days[d]; ch = true; } for (const t of v.tests || []) if (!S.tests.some(x => x.z === t.z && x.d === t.d && x.pts === t.pts)) { S.tests.push(t); ch = true; } A.ls.set(KEY, S); return ch; }
   };

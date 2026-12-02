@@ -272,7 +272,7 @@ function renderVic() {
   if (document.activeElement !== $('syTok')) $('syTok').value = c.token || '';
   const va = $('vAdapt'); if (va) {
     va.textContent = ''; va.appendChild(el('h2', null, 'Jak ti to vysvětluju'));
-    { const jed = set.styl !== 'bloky'; va.appendChild(el('p', 'note', jed ? 'Učit: jedno tlačítko – malé kroky od základů, dál až po 2 správných za sebou.' : 'Učit: bloky podle plánu (původní styl).'));
+    { const jed = set.styl !== 'bloky'; va.appendChild(el('p', 'note', jed ? 'Učit: jedno tlačítko – malé kroky od základů. Krok je zvládnutý po 3 správných za sebou, základy po 5 a rychle. Úloha se 2 možnostmi se počítá napůl. Opakování má přednost před novou látkou.' : 'Učit: bloky podle plánu (původní styl).'));
       const b = el('button', 'ghost', jed ? 'Přepnout na bloky podle plánu' : 'Přepnout na jedno tlačítko'); b.type = 'button'; b.onclick = () => { set.styl = jed ? 'bloky' : 'jedno'; set.ts = Date.now(); ls.set('k_set', set); dirty.add('meta'); schedulePush(); renderVic(); toast('Přepnuto'); }; va.appendChild(b); }
     const rows = SUBJS.map(s => { const ts = UT.filter(t => t.s === s && (diag[t.id] || {}).dl); return ts.length ? `${SUBJN[s]}: ${DLN[Math.round(ts.reduce((a, t) => a + diag[t.id].dl, 0) / ts.length)]}` : null; }).filter(Boolean);
     va.appendChild(el('p', 'note', rows.length ? rows.join(' · ') : 'Zatím výchozí: kroky + podrobně na rozbalení. Mění se samo podle toho, kolikrát nerozumíš kroku a jak rychle příklady zvládáš.'));
@@ -590,7 +590,23 @@ function sparkline(vals) {
 }
 function renderPlan() {
   if (!UC || !SEM) return;
-  const box = $('pMain'); box.textContent = ''; logDebt();
+  let box = $('pMain'); box.textContent = ''; logDebt();
+  { const SM = ZB && ZB.has() ? ZB.summary() : [], z = SM.find(x => x.id === ZB.picked()) || SM[0];
+    if (z) {
+      const pd = panel('Dnes'); pd.appendChild(el('p', null, `Učit → jedno tlačítko. ${z.n.split(' – ')[0]}: ${z.dueN ? `nejdřív ${z.dueN} opakování, pak ` : ''}${z.next ? `„${z.next}“` : 'opakování a test nanečisto'}.`));
+      const b = el('button', 'primary', 'Začít'); b.type = 'button'; b.onclick = () => go('ucit'); pd.appendChild(b); box.appendChild(pd);
+      const zp = SM.find(x => x.plan.length);
+      if (zp && z !== zp) box.appendChild(el('div', 'note', `Nejbližší test: ${zp.n.split(' – ')[0]} – cesta k němu je níž.`));
+      if (zp) { const z = zp; const pc = panel(`Cesta k testu: ${z.n.split(' – ')[0]}`), L = el('div', 'list');
+        for (const x of z.plan) { const d = isoToDay(x.d), r = el('div', 'ptest' + (d < today() ? ' past' : d === today() ? ' sprint' : '')); r.append(el('b', null, fmtDW(d)), el('span', 't', x.t), el('span', 'note', d < today() ? 'hotovo?' : inDays(d - today()))); L.appendChild(r); }
+        pc.appendChild(L); box.appendChild(pc); }
+    }
+    const pt = panel('Termíny'), L = el('div', 'list'), td = today();
+    const all = UC.tests.map(x => ({ s: x.s, day: isoToDay(x.d), n: x.n })).concat(Object.entries(EXAM).map(([s2, d]) => ({ s: s2, day: isoToDay(d), n: 'zkouška' })))
+      .filter(x => x.day >= td).sort((a, b) => a.day - b.day).filter((x, i, a) => a.findIndex(y => (y.s === x.s || y.s.slice(0, 3) === x.s.slice(0, 3)) && y.day === x.day) === i).slice(0, 10);
+    for (const x of all) { const r = el('div', 'ptest' + (x.day - td <= 10 ? ' sprint' : '')); r.append(tag(x.s), el('span', 't', `${x.n} ${fmtD(x.day)}`), el('span', 'note', inDays(x.day - td))); L.appendChild(r); }
+    pt.appendChild(L); box.appendChild(pt);
+    const fold = el('details', 'panel fold'); fold.appendChild(el('summary', null, 'Bloky podle rozvrhu (pro předměty bez žebříku)')); box.appendChild(fold); box = fold; }
   // dnes
   const dp = dayPlan(), pd = panel('Dnes');
   if (!dp.length) pd.appendChild(el('p', 'note', 'Na dnešek už žádný učební blok nezbývá. Odpočívej.'));
@@ -639,10 +655,39 @@ function ladder(t) {
   return d;
 }
 
-// ----- MAPA
+// ----- přehled žebříků (Mapa) a cesta k testu (Plán) – nový systém; starý přehled témat je sbalený pod nimi
+function nextTestOf(s) {
+  const td = today(); let best = null;
+  for (const x of (UC ? UC.tests : [])) { if (x.s !== s) continue; const d = isoToDay(x.d); if (d >= td && (!best || d < best.day)) best = { day: d, n: x.n }; }
+  if (!best && EXAM[s] && isoToDay(EXAM[s]) >= td) best = { day: isoToDay(EXAM[s]), n: 'zkouška' };
+  return best;
+}
+function zebPanels(box, full) {
+  const SM = ZB && ZB.has() ? ZB.summary() : [];
+  for (const z of SM) {
+    const p = el('div', 'panel zsum'), td = z.test ? isoToDay(z.test) - today() : null;
+    p.append(el('h3', null, z.n), el('div', 'note', `${z.test ? `test ${fmtD(isoToDay(z.test))} · ${inDays(Math.max(0, td))} · ` : ''}zvládnuto ${z.done} z ${z.tot} kroků`));
+    for (const c of z.parts) {
+      const r = el('div', 'pbar'), tr = el('div', 'track'), i = el('i'); i.style.width = Math.round(c.done / Math.max(1, c.tot) * 100) + '%'; tr.appendChild(i);
+      r.append(el('span', null, `Část ${c.n} (${c.b} b)`), tr, el('span', 'note', `${c.done}/${c.tot}`)); p.appendChild(r);
+    }
+    const info = [z.dueN ? `dnes k opakování ${z.dueN}` : 'dnes nic k opakování', z.next ? `další krok: ${z.next}` : 'všechny kroky prošlé'];
+    if (z.lp) info.push(`papírový test: ${String(z.lp.pts).replace('.', ',')} b`); if (z.lm) info.push(`nanečisto: ~${z.lm.pts} b`);
+    p.appendChild(el('p', 'note', info.join(' · ')));
+    if (full) { const b = el('button', 'primary', 'Pokračovat'); b.type = 'button'; b.onclick = () => { ZB.pick(z.id); go('ucit'); }; p.appendChild(b); }
+    box.appendChild(p);
+  }
+  return SM;
+}
 function renderMapa() {
-  if (!UC) return; const box = $('mMain'); box.textContent = '';
+  if (!UC) return; let box = $('mMain'); box.textContent = '';
   if (UOPEN && UBY[UOPEN]) return topicSheet(UBY[UOPEN]);
+  box.appendChild(el('h2', 'zh', 'Kde jsi'));
+  const SM = zebPanels(box, true), withZ = new Set(SM.map(z => z.s));
+  const po = panel('Ostatní předměty'), L = el('div', 'list');
+  for (const s of SUBJS) { if (withZ.has(s) || (s === 'OAC' && withZ.has('OACC'))) continue; const t = nextTestOf(s); const r = el('div', 'ptest'); r.append(tag(s), el('span', 't', SUBJN[s]), el('span', 'note', t ? `${t.n} ${fmtD(t.day)} · ${inDays(t.day - today())}` : 'bez termínu')); L.appendChild(r); }
+  po.append(L, el('div', 'note', 'Žebřík zatím mají jen předměty nahoře. Ostatní přidám podle termínů (zkouškové).')); box.appendChild(po);
+  const fold = el('details', 'panel fold'); fold.appendChild(el('summary', null, 'Témata podle přednášek (starší přehled)')); box.appendChild(fold); box = fold;
   const tt = UT.filter(t => taught(t) && stOf(t) !== 'B'), cnt = s => tt.filter(t => stOf(t) === s || (s === 1 && stOf(t) === 'X')).length;
   box.appendChild(panel(null, el('p', 'ubig', `Umíš ${cnt(4) + cnt(3)} z ${tt.length} probraných témat`),
     el('div', 'note', `zhruba ${cnt(2)} · zatím ne ${cnt(1)} · neověřeno ${cnt(0)}`)));

@@ -542,3 +542,5 @@ html,body{overflow-x:hidden}
 .pz-pool{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.pz-sw{display:flex;gap:8px;margin-top:8px}.pz-side{flex:1;font:inherit;padding:8px;border-radius:10px;border:1px solid var(--line);background:transparent;color:inherit}.pz-side.on{background:var(--accent,#c2502e);color:#fff;border-color:transparent}
 .pz-n.dim{opacity:.4}
 .zb-more{margin-top:10px}.zb-more summary{cursor:pointer;padding:10px 4px;opacity:.75}.zb-more[open] summary{margin-bottom:6px}
+.zh{margin:4px 2px 0;font-size:1.25em}.zsum .pbar{margin:6px 0}.ptest.past{opacity:.5}
+.zb-chips{display:flex;gap:8px;margin:0 0 8px;overflow-x:auto}.zb-chip{font:inherit;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:inherit;white-space:nowrap}.zb-chip.on{background:var(--ink,#16161a);color:var(--bg,#fff);border-color:transparent}

@@ -5,7 +5,9 @@
 // Test nanečisto (žebříky s `casti`): úlohy ze všech částí bez nápověd → odhad bodů; slabé kroky jdou hned do opakování.
 // Základy (`zak`): 5× správně a výběr do 20 s, jinak se počítá půl – musí jít samy. Pořadí učení `ord` (základy dřív).
 // Papírový test: zapíšeš body po částech → části pod 60 % pošlou zvládnuté kroky hned do opakování.
-const GAP = [1, 1, 2, 4, 8, 16, 30], KEY = 'k_zeb', NEED = 3, NEED_Z = 5, FAST = 20;
+const GAP = [1, 1, 2, 4, 8, 16, 30], KEY = 'k_zeb', NEED = 3, NEED_Z = 5;
+// limit pro „automaticky“: 20 s + čas na přečtení (dlouhé možnosti s rovnicemi ~ 40–60 s)
+const FASTOF = u => Math.min(60, 20 + Math.round(((u.q || '') + (u.o || []).join('')).replace(/<[^>]+>/g, '').length / 10));
 export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast, save(), redraw(), extra(box), prio(z) }
   let S = A.ls.get(KEY, { st: {}, days: {}, tests: [] }); S.tests = S.tests || [];
   const store = () => { A.ls.set(KEY, S); A.save(); };
@@ -41,17 +43,17 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     const key = k(V.z, V.i), r = { ...st(key) }, sec = (Date.now() - V.t0) / 1000; r.lu = V.u; r.ts = Date.now();
     S.days[A.today()] = today() + 1; V.ok = ok; V.msg = '';
     if (V.rev) {
-      if (ok) { const slow = sec > (zak(V.z, V.i) ? FAST : 40); r.b = Math.min(6, (r.b || 1) + (slow ? 0 : 1)); r.nx = A.today() + GAP[r.b]; if (slow && zak(V.z, V.i)) V.msg = `Správně, ale ${Math.round(sec)} s – základ má jít sám. Přijde zas brzy.`; }
+      if (ok) { const slow = sec > (zak(V.z, V.i) ? FASTOF(V.z.k[V.i].u[V.u]) : 40); r.b = Math.min(6, (r.b || 1) + (slow ? 0 : 1)); r.nx = A.today() + GAP[r.b]; if (slow && zak(V.z, V.i)) V.msg = `Správně, ale ${Math.round(sec)} s – základ má jít sám. Přijde zas brzy.`; }
       else { r.b = 1; r.nx = A.today() + 1; V.msg = 'Zítra to přijde znovu.'; }
       S.st[key] = r;
     } else if (ok) {
       const u0 = V.z.k[V.i].u[V.u], half = u0.o && u0.o.length <= 2;   // 2 možnosti = dá se uhodnout → jen půl
-      const N = need(V.z, V.i), slow = zak(V.z, V.i) && u0.o && sec > FAST;   // základ: pomalu = ještě není automatické
+      const N = need(V.z, V.i), slow = zak(V.z, V.i) && u0.o && sec > FASTOF(u0);   // základ: pomalu = ještě není automatické
       r.ok = (r.ok || 0) + (half || slow ? 0.5 : 1); r.bad = 0;
       if (r.ok >= N) {
         r.m = true; r.b = 1; r.nx = A.today() + 1; const o = ordOf(V.z), nx = V.z.k[o[o.indexOf(V.i) + 1]];
         V.msg = nx ? `Krok zvládnutý (${N}× za sebou). Další: ${nx.n}.` : 'Žebřík prošlý. Projít ale neznamená umět to v testu – ověř to testem nanečisto (tlačítko dole).';
-      } else V.msg = slow ? `Správně, ale trvalo to ${Math.round(sec)} s. Základ musí jít do ${FAST} s – počítám půl. Ještě ${N - r.ok}×.` : half ? `Správně, ale ze 2 možností se dá hádat – počítám půl. Ještě ${N - r.ok}× a jdeš dál.` : `Ještě ${N - r.ok}× správně a jdeš dál.`;
+      } else V.msg = slow ? `Správně, ale trvalo to ${Math.round(sec)} s. Tady má jít do ${FASTOF(u0)} s – počítám půl. Ještě ${N - r.ok}×.` : half ? `Správně, ale ze 2 možností se dá hádat – počítám půl. Ještě ${N - r.ok}× a jdeš dál.` : `Ještě ${N - r.ok}× správně a jdeš dál.`;
       S.st[key] = r;
     } else {
       r.ok = 0; r.bad = (r.bad || 0) + 1; S.st[key] = r;
@@ -66,6 +68,55 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     const parts = p.split(/\s+→\s+|;\s+/).filter(Boolean);
     if (parts.length < 2) return A.H('ucont', p);
     const ol = A.el('ol', 'usteps'); parts.forEach(x => { const li = A.el('li'); li.appendChild(A.H('ucont', x)); ol.appendChild(li); }); return ol;
+  }
+  // ---- puzzle: sestav rovnici z dílků (látky + strana + koeficienty; dílky navíc jsou typické záměny)
+  function puzzle(u, st0, onDone) {
+    const P2 = u.puz, w = A.el('div', 'pz');
+    if (!st0.tiles) st0.tiles = shuf([...P2.L, ...P2.R].map(x => x[1]).concat(P2.x || [])).map(f => ({ f, s: null, n: 1 }));
+    if (!st0.side) st0.side = 'L';
+    const rd = () => { w.innerHTML = ''; draw2(); };
+    function row(side, label) {
+      const r = A.el('div', 'pz-row'); r.appendChild(A.el('div', 'meta', label));
+      const tl = st0.tiles.filter(t => t.s === side);
+      if (!tl.length) r.appendChild(A.el('div', 'note', 'prázdné'));
+      tl.forEach((t, j) => {
+        if (j) r.appendChild(A.el('span', 'pz-plus', '+'));
+        const g = A.el('span', 'pz-t on');
+        const m = A.el('button', 'pz-c', '−'), n = A.el('b', 'pz-n' + (t.n > 1 ? '' : ' dim'), String(t.n)), p = A.el('button', 'pz-c', '+'), f = A.el('button', 'pz-f', t.f);
+        [m, p, f].forEach(b => b.type = 'button');
+        m.onclick = () => { t.n = Math.max(1, t.n - 1); rd(); }; p.onclick = () => { t.n = Math.min(16, t.n + 1); rd(); }; f.onclick = () => { t.s = null; t.n = 1; rd(); };
+        g.append(m, n, p, f); r.appendChild(g);
+      });
+      return r;
+    }
+    function draw2() {
+      w.append(row('L', 'Vlevo (výchozí látky)'), A.el('div', 'pz-arrow', '→'), row('R', 'Vpravo (produkty)'));
+      const sw = A.el('div', 'pz-sw');
+      for (const [s2, lab] of [['L', 'Přidávám vlevo'], ['R', 'Přidávám vpravo']]) { const b = A.el('button', 'pz-side' + (st0.side === s2 ? ' on' : ''), lab); b.type = 'button'; b.onclick = () => { st0.side = s2; rd(); }; sw.appendChild(b); }
+      w.appendChild(sw);
+      const pool = A.el('div', 'pz-pool');
+      st0.tiles.filter(t => !t.s).forEach(t => { const b = A.el('button', 'pz-t', t.f); b.type = 'button'; b.onclick = () => { t.s = st0.side; rd(); }; pool.appendChild(b); });
+      w.appendChild(pool);
+      w.appendChild(A.el('div', 'note', 'Ťukni na dílek → jde na vybranou stranu. − / + mění koeficient, ťuknutí na látku ji vrátí. Některé dílky jsou navíc.'));
+      const ok = A.el('button', 'primary uwide', 'Zkontrolovat'); ok.type = 'button';
+      ok.onclick = () => {
+        const want = {}; P2.L.forEach(([n, f]) => want[f] = { s: 'L', n }); P2.R.forEach(([n, f]) => want[f] = { s: 'R', n });
+        const msg = [];
+        for (const t of st0.tiles) {
+          const W2 = want[t.f];
+          if (t.s && !W2) msg.push(`${t.f} do rovnice nepatří`);
+          else if (W2 && !t.s) msg.push(`chybí ${t.f}`);
+          else if (W2 && t.s !== W2.s) msg.push(`${t.f} patří ${W2.s === 'L' ? 'vlevo' : 'vpravo'}`);
+        }
+        if (!msg.length) {   // látky sedí → koeficienty (porovnat poměr, kdyby někdo vše zdvojnásobil)
+          const tl = st0.tiles.filter(t => t.s), g0 = tl.reduce((a, t) => { const gg = (x, y) => y ? gg(y, x % y) : x; return gg(a, t.n); }, 0);
+          if (tl.some(t => t.n / g0 !== want[t.f].n)) msg.push('látky i strany sedí, ale koeficienty ne – spočítej prvky na obou stranách');
+        }
+        onDone(!msg.length, msg.join(' · '));
+      };
+      w.appendChild(ok);
+    }
+    draw2(); return w;
   }
   function optBtns(u, onPick) {
     const w = A.el('div', 'pt-opts');
@@ -99,6 +150,7 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     c.append(A.el('div', 'meta', `Test nanečisto · ${T.n + 1}/${T.q.length} · část ${it.c} · bez nápověd`), A.H('q zb-q', u.q));
     const go = ok => { T.res.push({ ...it, ok, pap: !u.o }); T.n++; T.shown = false; A.redraw(); window.scrollTo({ top: 0 }); };
     if (u.o) { c.appendChild(optBtns(u, o => go(o === u.a))); box.appendChild(c); }
+    else if (u.puz) { T.pz = T.pz && T.pz.n === T.n ? T.pz : { n: T.n }; c.appendChild(puzzle(u, T.pz, ok => go(ok))); box.appendChild(c); }
     else {
       box.appendChild(c);
       if (T.shown) { c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a)); box.appendChild(A.btns([['Měl jsem to celé', 'g3', () => go(true)], ['Neměl / jen část', 'g1', () => go(false)]])); }
@@ -162,6 +214,7 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     const u = s.u[V.u]; c.appendChild(A.H('q zb-q', u.q));
     if (V.mode === 'q') {
       if (u.o) { c.appendChild(optBtns(u, o => { V.pick = o; answer(o === u.a); })); box.appendChild(c); }
+      else if (u.puz) { V.pz = V.pz || {}; c.appendChild(puzzle(u, V.pz, (ok, d) => { V.diag = d; answer(ok); })); box.appendChild(c); }
       else {
         box.appendChild(c);
         if (V.shown) { c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a)); const w = why(u.p); if (w) c.append(A.el('div', 'meta', 'Postup'), w); }
@@ -171,7 +224,8 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     }
     // ---- zpětná vazba
     c.appendChild(A.el('div', 'zb-res ' + (V.ok ? 'ok' : 'bad'), V.ok ? 'Správně' : 'Ne tak docela'));
-    if (!V.ok && u.o) c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a));
+    if (!V.ok && (u.o || u.puz)) c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a));
+    if (!V.ok && V.diag) c.appendChild(A.el('div', 'zb-msg', 'Co nesedělo: ' + V.diag));
     const w = why(u.p); if (w && (u.o || V.ok === false)) c.append(A.el('div', 'meta', V.ok ? 'Proč' : 'Postup krok za krokem'), w);
     if (!V.ok && !V.rev) {
       const others = s.u.map((x, j) => j).filter(j => j !== V.u && s.u[j].p);

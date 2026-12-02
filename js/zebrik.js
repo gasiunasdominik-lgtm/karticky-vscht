@@ -41,11 +41,12 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
       else { r.b = 1; r.nx = A.today() + 1; V.msg = 'Zítra to přijde znovu.'; }
       S.st[key] = r;
     } else if (ok) {
-      r.ok = (r.ok || 0) + 1; r.bad = 0;
+      const u0 = V.z.k[V.i].u[V.u], half = u0.o && u0.o.length <= 2;   // 2 možnosti = dá se uhodnout → jen půl
+      r.ok = (r.ok || 0) + (half ? 0.5 : 1); r.bad = 0;
       if (r.ok >= NEED) {
         r.m = true; r.b = 1; r.nx = A.today() + 1; const nx = V.z.k[V.i + 1];
         V.msg = nx ? `Krok zvládnutý (${NEED}× za sebou). Další: ${nx.n}.` : 'Žebřík prošlý. Projít ale neznamená umět to v testu – ověř to testem nanečisto (tlačítko dole).';
-      } else V.msg = `Ještě ${NEED - r.ok}× správně a jdeš dál.`;
+      } else V.msg = half ? `Správně, ale ze 2 možností se dá hádat – počítám půl. Ještě ${NEED - r.ok}× a jdeš dál.` : `Ještě ${NEED - r.ok}× správně a jdeš dál.`;
       S.st[key] = r;
     } else {
       r.ok = 0; r.bad = (r.bad || 0) + 1; S.st[key] = r;

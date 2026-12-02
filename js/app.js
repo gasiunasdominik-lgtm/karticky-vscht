@@ -1042,7 +1042,7 @@ if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
 }
 Promise.all([fetch('cards.json').then(r => r.json()), fetch('semestr.json').then(r => r.json()), fetch('uceni.json').then(r => r.json()).catch(() => null), fetch('zebriky.json').then(r => r.json()).catch(() => [])]).then(([d, sm, uc, zb]) => {
   ZB = initZeb(zb || [], { el, H, btns, ls, today, toast, save: () => { dirty.add('srs_ZEB'); persist(); schedulePush(); }, redraw: () => renderUcit(),
-    prio: z => { const b = budget(z.s); return b ? b.dd : 999; },
+    prio: z => { if (z.test) { const d = Math.round((Date.parse(z.test) - Date.now()) / 864e5); if (d >= 0) return d; } const b = budget(z.s); return b ? b.dd : 999; },   // žebřík s nejbližším testem první
     extra: box => { const o = el('button', 'ghost uwide', 'Ostatní předměty podle plánu ›'); o.type = 'button'; o.onclick = () => { UPLAN = true; renderUcit(); window.scrollTo({ top: 0 }); }; box.appendChild(o);
       if (PT && !PT.doneToday()) { const b = el('button', 'ghost uwide', `Denní tabulka (~3 min) · série ${PT.streak()}`); b.type = 'button'; b.onclick = startPT; box.appendChild(b); } } });
   if (uc) { UC = uc; UT = uc.topics.filter(t => !NEDELAM.test(t.n)); UBY = Object.fromEntries(UT.map(t => [t.id, t])); }

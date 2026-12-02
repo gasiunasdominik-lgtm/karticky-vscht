@@ -125,12 +125,13 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
   }
   function foot(box) {
     box.appendChild(A.el('div', 'zb-foot note', `dnes ${today()} · série ${streak()} ${streak() === 1 ? 'den' : streak() > 1 && streak() < 5 ? 'dny' : 'dní'} · můžeš kdykoli skončit`));
-    for (const z of sorted()) if (z.casti) {
+    const more = document.createElement('details'); more.className = 'zb-more'; more.appendChild(A.el('summary', null, 'Další možnosti')); box.appendChild(more); const box0 = box; box = more;
+    for (const z of sorted().slice(0, 1)) if (z.casti) {
       const L = S.tests.filter(t => t.z === z.id), last = L.filter(t => !t.pap).slice(-1)[0], lp = L.filter(t => t.pap).slice(-1)[0];
       const b = A.el('button', 'ghost uwide', `Test nanečisto: ${z.n.split(' – ')[0]} (20 otázek, bez nápověd)${last ? ` · minule ~${last.pts} b` : ''}`); b.type = 'button'; b.onclick = () => startTest(z); box.appendChild(b);
       const b2 = A.el('button', 'ghost uwide', `Zapsat body z papírového testu${lp ? ` · minule ${lp.pts} b` : ''}`); b2.type = 'button'; b2.onclick = () => { P = { z }; A.redraw(); window.scrollTo({ top: 0 }); }; box.appendChild(b2);
     }
-    A.extra(box);
+    A.extra(box); box = box0;
   }
   // ---- test nanečisto
   function startTest(z) {

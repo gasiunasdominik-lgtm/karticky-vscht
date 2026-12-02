@@ -1,22 +1,37 @@
 // Jedno tlačítko: žebříky (zebriky.json) – malé kroky od základů. Krok = krátký text + vzor + úlohy.
-// Dál až po 2 správných za sebou; 3 chyby v kroku → o krok zpět (a zápis do k_chybi, ať se vysvětlení zlepší).
+// Dál až po 3 správných za sebou (úlohy se v kroku neopakují, dokud nejsou všechny použité).
+// Chyba → postup po krocích + podobný vyřešený příklad; „Pořád nerozumím“ nebo 3 chyby → o krok zpět a zápis do k_chybi.
 // Zvládnuté kroky se vracejí jako opakování (1, 2, 4, 8, 16, 30 dní) – vždy dřív než nová látka.
-const GAP = [1, 1, 2, 4, 8, 16, 30], KEY = 'k_zeb';
-export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast, save(), redraw(), extra(box) }
-  let S = A.ls.get(KEY, { st: {}, days: {} });
+// Test nanečisto (žebříky s `casti`): úlohy ze všech částí bez nápověd → odhad bodů; slabé kroky jdou hned do opakování.
+const GAP = [1, 1, 2, 4, 8, 16, 30], KEY = 'k_zeb', NEED = 3;
+export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast, save(), redraw(), extra(box), prio(z) }
+  let S = A.ls.get(KEY, { st: {}, days: {}, tests: [] }); S.tests = S.tests || [];
   const store = () => { A.ls.set(KEY, S); A.save(); };
   const k = (z, i) => `${z.id}:${i}`, st = key => S.st[key] || {};
-  let V = null;   // aktuální zobrazení: { z, i, mode: 'learn'|'q'|'fb', u, ok, rev, t0 }
+  let V = null, T = null;   // V = aktuální úloha žebříku, T = běžící test nanečisto
   const due = () => { const out = []; for (const z of Z) z.k.forEach((s, i) => { const r = st(k(z, i)); if (r.m && r.nx <= A.today()) out.push({ z, i }); }); return out; };
   const curOf = z => { const i = z.k.findIndex((s, i) => !st(k(z, i)).m); return i < 0 ? null : i; };
-  const active = () => [...Z].sort((a, b) => (A.prio ? A.prio(a) - A.prio(b) : 0)).find(z => curOf(z) != null);
+  const sorted = () => [...Z].sort((a, b) => (A.prio ? A.prio(a) - A.prio(b) : 0));
+  const active = () => sorted().find(z => curOf(z) != null);
   const today = () => S.days[A.today()] || 0, streak = () => { let n = 0, d = A.today() - (today() ? 0 : 1); while (S.days[d]) { n++; d--; } return n; };
-  function pickItem(z, i, avoid) { const U = z.k[i].u; const c = U.filter((u, j) => j !== avoid); const L = c.length ? c : U; const u = L[Math.random() * L.length | 0]; return U.indexOf(u); }
+  const shuf = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  function pickItem(z, i) {
+    const key = k(z, i), r = { ...st(key) }, n = z.k[i].u.length; let us = (r.us || []).filter(x => x < n);
+    if (us.length >= n) us = r.lu != null ? [r.lu] : [];
+    const free = [...Array(n).keys()].filter(x => !us.includes(x)), u = free[Math.random() * free.length | 0];
+    S.st[key] = { ...r, us: [...us, u] }; return u;
+  }
   function nextView() {
     const d = due(); if (d.length) { const { z, i } = d[0]; V = { z, i, mode: 'q', u: pickItem(z, i), rev: true, t0: Date.now() }; return; }
     const z = active(); if (!z) { V = null; return; }
     const i = curOf(z), r = st(k(z, i));
-    V = r.seen ? { z, i, mode: 'q', u: pickItem(z, i, r.lu), t0: Date.now() } : { z, i, mode: 'learn' };
+    V = r.seen ? { z, i, mode: 'q', u: pickItem(z, i), t0: Date.now() } : { z, i, mode: 'learn' };
+  }
+  function stepBack(why) {
+    const key = k(V.z, V.i), r = { ...st(key), bad: 0, ok: 0, seen: false }; S.st[key] = r;
+    if (V.i > 0) { const pk = k(V.z, V.i - 1); S.st[pk] = { ...st(pk), m: false, ok: 0, seen: false }; V.msg = `${why} Vrátím tě o krok zpět („${V.z.k[V.i - 1].n}“), tam je základ, na kterém tohle stojí. Pak se sem vrátíš.`; }
+    else V.msg = `${why} Projdeme krok znovu od vysvětlení.`;
+    const L = A.ls.get('k_chybi', []); const u = V.z.k[V.i].u[V.u]; L.push({ t: V.z.id, n: 'krok ' + (V.i + 1), i: 0, x: `${V.z.k[V.i].n}: ${(u.q || '').replace(/<[^>]+>/g, '').slice(0, 90)}`, d: A.today() }); A.ls.set('k_chybi', L.slice(-200));
   }
   function answer(ok) {
     const key = k(V.z, V.i), r = { ...st(key) }, sec = (Date.now() - V.t0) / 1000; r.lu = V.u; r.ts = Date.now();
@@ -24,52 +39,134 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     if (V.rev) {
       if (ok) { r.b = Math.min(6, (r.b || 1) + (sec > 40 ? 0 : 1)); r.nx = A.today() + GAP[r.b]; }
       else { r.b = 1; r.nx = A.today() + 1; V.msg = 'Zítra to přijde znovu.'; }
+      S.st[key] = r;
     } else if (ok) {
       r.ok = (r.ok || 0) + 1; r.bad = 0;
-      if (r.ok >= 2) { r.m = true; r.b = 1; r.nx = A.today() + 1; V.msg = `Krok zvládnutý. Další: ${V.z.k[V.i + 1] ? V.z.k[V.i + 1].n : 'hotovo – celý žebřík'}.`; }
+      if (r.ok >= NEED) {
+        r.m = true; r.b = 1; r.nx = A.today() + 1; const nx = V.z.k[V.i + 1];
+        V.msg = nx ? `Krok zvládnutý (${NEED}× za sebou). Další: ${nx.n}.` : 'Žebřík prošlý. Projít ale neznamená umět to v testu – ověř to testem nanečisto (tlačítko dole).';
+      } else V.msg = `Ještě ${NEED - r.ok}× správně a jdeš dál.`;
+      S.st[key] = r;
     } else {
-      r.ok = 0; r.bad = (r.bad || 0) + 1;
-      if (r.bad >= 3 && V.i > 0) {
-        r.bad = 0; r.seen = false; const pk = k(V.z, V.i - 1); S.st[pk] = { ...st(pk), m: false, ok: 0, seen: false };
-        V.msg = `Třikrát nevyšlo – vrátím tě o krok zpět („${V.z.k[V.i - 1].n}“), tam je základ, na kterém tohle stojí.`;
-        const L = A.ls.get('k_chybi', []); L.push({ t: V.z.id, n: 'krok ' + (V.i + 1), i: 0, x: V.z.k[V.i].n, d: A.today() }); A.ls.set('k_chybi', L.slice(-200));
-      }
+      r.ok = 0; r.bad = (r.bad || 0) + 1; S.st[key] = r;
+      if (r.bad >= 3) stepBack('Třikrát za sebou nevyšlo.');
     }
-    S.st[key] = r; V.mode = 'fb'; store(); A.redraw();
+    V.mode = 'fb'; store(); A.redraw();
+  }
+  // ---- zobrazení vysvětlení: „Proč“ jako číslované kroky, když jde o řetěz „a → b → c“
+  function why(p) {
+    if (!p) return null;
+    if (/<(ol|p|div|ul)\b/.test(p)) return A.H('ucont', p);
+    const parts = p.split(/\s+→\s+|;\s+/).filter(Boolean);
+    if (parts.length < 2) return A.H('ucont', p);
+    const ol = A.el('ol', 'usteps'); parts.forEach(x => { const li = A.el('li'); li.appendChild(A.H('ucont', x)); ol.appendChild(li); }); return ol;
+  }
+  function optBtns(u, onPick) {
+    const w = A.el('div', 'pt-opts');
+    shuf(u.o).forEach(o => { const b = A.el('button', 'pt-o'); b.type = 'button'; b.appendChild(A.H('zb-o', o)); b.onclick = () => onPick(o); w.appendChild(b); });
+    return w;
+  }
+  function foot(box) {
+    box.appendChild(A.el('div', 'zb-foot note', `dnes ${today()} · série ${streak()} ${streak() === 1 ? 'den' : streak() > 1 && streak() < 5 ? 'dny' : 'dní'} · můžeš kdykoli skončit`));
+    for (const z of sorted()) if (z.casti) {
+      const last = S.tests.filter(t => t.z === z.id).slice(-1)[0];
+      const b = A.el('button', 'ghost uwide', `Test nanečisto: ${z.n.split(' – ')[0]} (20 otázek, bez nápověd)${last ? ` · minule ~${last.pts} b` : ''}`); b.type = 'button'; b.onclick = () => startTest(z); box.appendChild(b);
+    }
+    A.extra(box);
+  }
+  // ---- test nanečisto
+  function startTest(z) {
+    const tot = z.casti.reduce((a, c) => a + c.b, 0), N = 20, q = [];
+    for (const c of z.casti) {
+      const n = Math.max(2, Math.round(N * c.b / tot)), pool = [];
+      for (const i of c.k) (z.k[i] ? z.k[i].u : []).forEach((u, j) => pool.push({ i, j, w: u.pap ? 2 : 1 }));
+      const pick = shuf(pool.flatMap(x => Array(x.w).fill(x))).filter((x, idx, a) => a.findIndex(y => y.i === x.i && y.j === x.j) === idx).slice(0, n);
+      pick.forEach(x => q.push({ ...x, c: c.n }));
+    }
+    T = { z, q: shuf(q), n: 0, res: [], shown: false }; A.redraw(); window.scrollTo({ top: 0 });
+  }
+  function drawTest(box) {
+    const { z } = T;
+    if (T.n >= T.q.length) return testResult(box);
+    const it = T.q[T.n], u = z.k[it.i].u[it.j], c = A.el('div', 'card ucard zb');
+    c.append(A.el('div', 'meta', `Test nanečisto · ${T.n + 1}/${T.q.length} · část ${it.c} · bez nápověd`), A.H('q zb-q', u.q));
+    const go = ok => { T.res.push({ ...it, ok, pap: !u.o }); T.n++; T.shown = false; A.redraw(); window.scrollTo({ top: 0 }); };
+    if (u.o) { c.appendChild(optBtns(u, o => go(o === u.a))); box.appendChild(c); }
+    else {
+      box.appendChild(c);
+      if (T.shown) { c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a)); box.appendChild(A.btns([['Měl jsem to celé', 'g3', () => go(true)], ['Neměl / jen část', 'g1', () => go(false)]])); }
+      else box.appendChild(A.btns([['Napsal jsem – ukázat řešení', 'primary', () => { T.shown = true; A.redraw(); }]]));
+    }
+    const e = A.el('button', 'ghost uwide', 'Ukončit test'); e.type = 'button'; e.onclick = () => { T = null; A.redraw(); }; box.appendChild(e);
+  }
+  function testResult(box) {
+    const { z } = T, rows = [], weak = new Set(); let pts = 0;
+    for (const c of z.casti) {
+      const R = T.res.filter(r => r.c === c.n); if (!R.length) continue;
+      const sc = R.reduce((a, r) => a + (r.ok ? (r.pap ? 1 : 0.75) : 0), 0) / R.length;   // výběr z možností je v testu snazší než psaní → 0,75
+      pts += sc * c.b; rows.push(`${c.n}: ${R.filter(r => r.ok).length}/${R.length} → ~${Math.round(sc * c.b)} z ${c.b} b`);
+      R.filter(r => !r.ok).forEach(r => weak.add(r.i));
+    }
+    pts = Math.round(pts);
+    if (!T.saved) {
+      T.saved = true; S.tests.push({ z: z.id, d: A.today(), pts });
+      for (const i of weak) { const key = k(z, i), r = st(key); if (r.m) S.st[key] = { ...r, nx: A.today(), b: 1, ts: Date.now() }; }
+      store();
+    }
+    const c = A.el('div', 'card ucard ures ' + (pts >= 50 ? 'ok' : ''));
+    c.append(A.el('div', 'meta', 'Test nanečisto – odhad'), A.el('h2', null, `~${pts} bodů ze 100`), A.el('p', null, rows.join(' · ')));
+    c.appendChild(A.el('p', 'note', 'Odhad je hrubý: u výběru z možností počítám jen 3/4 bodu, protože v testu píšeš sám. Nejpřesnější je zkušební test z listu KT3 na papír se stopkami.'));
+    if (weak.size) { c.appendChild(A.el('div', 'meta', 'Slabá místa – přijdou hned jako opakování')); const ul = A.el('ul'); [...weak].sort((a, b) => a - b).forEach(i => ul.appendChild(A.el('li', null, `krok ${i + 1}: ${z.k[i].n}`))); c.appendChild(ul); }
+    box.appendChild(c); box.appendChild(A.btns([['Hotovo', 'primary', () => { T = null; V = null; A.redraw(); }]]));
   }
   function draw(box) {
+    if (T) return drawTest(box);
     if (!V || (V.mode !== 'fb' && V.mode !== 'learn' && !V.z)) nextView();
-    if (!V) return false;                       // žebříky hotové → appka ukáže bloky podle plánu
-    const { z, i } = V, s = z.k[i], c = A.el('div', 'card ucard zb');
-    c.appendChild(A.el('div', 'meta', `${z.n} · krok ${i + 1}/${z.k.length}${V.rev ? ' · opakování' : ''}`));
+    if (!V) {
+      if (!Z.some(z => z.casti)) return false;              // nic → appka ukáže bloky podle plánu
+      const c = A.el('div', 'card ucard zb'); c.append(A.el('h2', null, 'Žebříky prošlé'), A.el('p', 'note', 'Opakování přijde samo. Teď ověř, jestli to umíš i bez nápověd.')); box.appendChild(c); foot(box); return;
+    }
+    const { z, i } = V, s = z.k[i], c = A.el('div', 'card ucard zb'), r = st(k(z, i));
+    c.appendChild(A.el('div', 'meta', `${z.n} · krok ${i + 1}/${z.k.length}${V.rev ? ' · opakování' : r.ok ? ` · ${r.ok}/${NEED}` : ''}`));
     if (V.mode === 'learn') {
       c.append(A.el('h2', 'zb-n', s.n), A.H('ucont zb-t', s.t));
       if (s.v) c.append(A.el('div', 'meta', 'Vzor'), A.H('ucont zb-v', s.v));
       box.appendChild(c);
       box.appendChild(A.btns([['Zkusím to', 'primary', () => { S.st[k(z, i)] = { ...st(k(z, i)), seen: true }; store(); V = { z, i, mode: 'q', u: pickItem(z, i), t0: Date.now() }; A.redraw(); }]]));
-    } else {
-      const u = s.u[V.u]; c.appendChild(A.H('q zb-q', u.q));
-      if (V.mode === 'q') {
-        if (u.o) {
-          const w = A.el('div', 'pt-opts'); [...u.o].sort(() => Math.random() - .5).forEach(o => { const b = A.el('button', 'pt-o'); b.type = 'button'; b.appendChild(A.H('zb-o', o)); b.onclick = () => { V.pick = o; answer(o === u.a); }; w.appendChild(b); });
-          c.appendChild(w); box.appendChild(c);
-        } else { box.appendChild(c); box.appendChild(A.btns(V.shown ? [['Měl jsem to', 'g3', () => answer(true)], ['Neměl', 'g1', () => answer(false)]] : [['Ukázat odpověď', 'primary', () => { V.shown = true; A.redraw(); }]])); if (V.shown) c.append(A.el('div', 'meta', 'Odpověď'), A.H('a', u.a)); }
-      } else {
-        c.appendChild(A.el('div', 'zb-res ' + (V.ok ? 'ok' : 'bad'), V.ok ? 'Správně' : 'Ne tak docela'));
-        if (!V.ok) c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a));
-        if (u.p) c.append(A.el('div', 'meta', 'Proč'), A.H('ucont', u.p));
-        if (!V.ok && !V.rev) { const d = A.el('details', 'ufb'), sm = A.el('summary'); sm.textContent = 'Ukaž znovu vysvětlení kroku'; d.append(sm, A.H('ucont', s.t), s.v ? A.H('ucont zb-v', s.v) : ''); c.appendChild(d); }
-        if (V.msg) c.appendChild(A.el('div', 'zb-msg', V.msg));
-        box.appendChild(c);
-        box.appendChild(A.btns([['Další', 'primary', () => { V = null; A.redraw(); window.scrollTo({ top: 0 }); }]]));
-      }
+      return foot(box);
     }
-    const f = A.el('div', 'zb-foot note', `dnes ${today()} · série ${streak()} ${streak() === 1 ? 'den' : streak() > 1 && streak() < 5 ? 'dny' : 'dní'} · můžeš kdykoli skončit`); box.appendChild(f);
-    A.extra(box);
+    const u = s.u[V.u]; c.appendChild(A.H('q zb-q', u.q));
+    if (V.mode === 'q') {
+      if (u.o) { c.appendChild(optBtns(u, o => { V.pick = o; answer(o === u.a); })); box.appendChild(c); }
+      else {
+        box.appendChild(c);
+        if (V.shown) { c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a)); const w = why(u.p); if (w) c.append(A.el('div', 'meta', 'Postup'), w); }
+        box.appendChild(A.btns(V.shown ? [['Měl jsem to', 'g3', () => answer(true)], ['Neměl', 'g1', () => answer(false)]] : [[u.pap ? 'Spočítal/napsal jsem – ukázat' : 'Ukázat odpověď', 'primary', () => { V.shown = true; A.redraw(); }]]));
+      }
+      return foot(box);
+    }
+    // ---- zpětná vazba
+    c.appendChild(A.el('div', 'zb-res ' + (V.ok ? 'ok' : 'bad'), V.ok ? 'Správně' : 'Ne tak docela'));
+    if (!V.ok && u.o) c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a));
+    const w = why(u.p); if (w && (u.o || V.ok === false)) c.append(A.el('div', 'meta', V.ok ? 'Proč' : 'Postup krok za krokem'), w);
+    if (!V.ok && !V.rev) {
+      const others = s.u.map((x, j) => j).filter(j => j !== V.u && s.u[j].p);
+      if (others.length) {                     // podobný vyřešený příklad
+        const ex = s.u[others[(V.u * 7 + 3) % others.length]], d = A.el('div', 'zb-ex');
+        d.append(A.el('div', 'meta', 'Podobný příklad, vyřešený'), A.H('ucont', ex.q), A.H('a', ex.a)); const wx = why(ex.p); if (wx) d.appendChild(wx); c.appendChild(d);
+      }
+      if (V.deep) { c.append(A.el('div', 'meta', 'Vysvětlení kroku znovu'), A.H('ucont', s.t)); if (s.v) c.appendChild(A.H('ucont zb-v', s.v)); }
+    }
+    if (V.msg) c.appendChild(A.el('div', 'zb-msg', V.msg));
+    box.appendChild(c);
+    const nxt = () => { V = null; A.redraw(); window.scrollTo({ top: 0 }); };
+    if (!V.ok && !V.rev && !V.deep) box.appendChild(A.btns([['Rozumím – další', 'primary', nxt], ['Pořád nerozumím', 'ghost', () => { V.deep = true; stepBack('Dobře, zkusíme to jinak.'); store(); A.redraw(); }]]));
+    else box.appendChild(A.btns([['Další', 'primary', nxt]]));
+    foot(box);
   }
   return {
     has: () => Z.length > 0, draw,
     payload: () => JSON.stringify(S),
-    merge(v) { let ch = false; for (const [key, r] of Object.entries(v.st || {})) if (!S.st[key] || (r.ts || 0) > (S.st[key].ts || 0)) { S.st[key] = r; ch = true; } for (const d in v.days || {}) if ((v.days[d] || 0) > (S.days[d] || 0)) { S.days[d] = v.days[d]; ch = true; } A.ls.set(KEY, S); return ch; }
+    merge(v) { let ch = false; for (const [key, r] of Object.entries(v.st || {})) if (!S.st[key] || (r.ts || 0) > (S.st[key].ts || 0)) { S.st[key] = r; ch = true; } for (const d in v.days || {}) if ((v.days[d] || 0) > (S.days[d] || 0)) { S.days[d] = v.days[d]; ch = true; } for (const t of v.tests || []) if (!S.tests.some(x => x.z === t.z && x.d === t.d && x.pts === t.pts)) { S.tests.push(t); ch = true; } A.ls.set(KEY, S); return ch; }
   };
 }

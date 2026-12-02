@@ -175,7 +175,7 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     }
     const c = A.el('div', 'card ucard ures ' + (pts >= 50 ? 'ok' : ''));
     c.append(A.el('div', 'meta', 'Test nanečisto – odhad'), A.el('h2', null, `~${pts} bodů ze 100`), A.el('p', null, rows.join(' · ')));
-    c.appendChild(A.el('p', 'note', 'Odhad je hrubý: u výběru z možností počítám jen 3/4 bodu, protože v testu píšeš sám. Nejpřesnější je zkušební test z listu KT3 na papír se stopkami.'));
+    c.appendChild(A.el('p', 'note', 'Odhad je hrubý: u výběru z možností počítám jen 3/4 bodu, protože v testu píšeš sám. Nejpřesnější je papírový zkušební test (reMarkable → OACC) – body pak zapiš přes Další možnosti.'));
     if (weak.size) { c.appendChild(A.el('div', 'meta', 'Slabá místa – přijdou hned jako opakování')); const ul = A.el('ul'); [...weak].sort((a, b) => ordOf(z).indexOf(a) - ordOf(z).indexOf(b)).forEach(i => ul.appendChild(A.el('li', null, z.k[i].n))); c.appendChild(ul); }
     box.appendChild(c); box.appendChild(A.btns([['Hotovo', 'primary', () => { T = null; V = null; A.redraw(); }]]));
   }

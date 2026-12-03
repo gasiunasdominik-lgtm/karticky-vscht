@@ -287,7 +287,7 @@ function renderVic() {
 // diag[tid] = { st, lv, h:[[den, id, g]], nx, up, ts } · st: 'B' nebráno · 'X' nerozumím · 1 neumím · 2 zhruba · 3 skoro · 4 umím
 // témata, která Dominik nedělá (v PCP místo Excelu čistě MATLAB) – vyřazená z Učit, Plánu, Mapy i dluhu
 const NEDELAM = /^Excel\b/i;
-let UC = null, UT = [], UBY = {}, diag = {}, UQ = null, UOPEN = null, OBS = {}, PT = null, ZB = null, UPLAN = false;
+let UC = null, UT = [], UBY = {}, diag = {}, UQ = null, UOPEN = null, OBS = {}, PT = null, ZB = null;
 let UCTX = { min: 25, kde: 'doma', ts: 0, ...ls.get('k_uctx', {}) };
 const STN = { 0: 'neověřeno', B: 'nebráno', X: 'nerozumím', 1: 'neumím', 2: 'zhruba', 3: 'skoro', 4: 'umím' };
 const STC = { 0: 'u-0', B: 'u-b', X: 'u-x', 1: 'u-1', 2: 'u-2', 3: 'u-3', 4: 'u-4' };
@@ -457,25 +457,40 @@ function stepFor(t, kde, min, akt) {
 }
 // doma a v pauze přednost praktickým předmětům (MAT, CBV, PCP, OAC cvičení), na cestě teorii a opakování
 const placeW = (t, kde) => kde === 'cesta' ? (PRAKT.has(t.s) ? 0.6 : 1.4) : (PRAKT.has(t.s) ? 1.6 : 0.6);
+const zebPrace = () => (ZB && ZB.has() ? ZB.summary() : []).filter(z => z.dueN || z.next);   // žebříky, kde je co dělat
+const DAVKA = dd => dd <= 7 ? 40 : dd <= 21 ? 20 : 12;   // úloh (~minut) denně podle toho, jak daleko je test
 function plan(ctx, used = new Set(), max = 3) {
   const out = []; let left = ctx.min;
   if (ctx.mock) { const s = mockSubj(); if (s) { out.push({ mock: s, s: { k: 'mock', m: Math.min(left, 60), lab: `Test nanečisto – ${SUBJN[s]}`, co: '4 úlohy na čas jako v testu, pak oprava podle řešení', pom: 'papír, tužka, bez poznámek', krit: 'aspoň 3 ze 4 úloh správně' } }); return out; } }
+  const ZP = zebPrace().sort((a, b) => a.day - b.day), vZeb = new Set(ZP.flatMap(z => z.temata)), zm = used.zm = used.zm || {};
+  const zadd = z => {                                                     // příprava (žebřík) = položka plánu s denní dávkou
+    const dd = z.day - today(), zb = DAVKA(dd) - z.dnes - (zm[z.id] || 0), m = Math.min(left, zb, dd <= 7 ? Math.max(15, Math.ceil(ctx.min * 0.6)) : 20);
+    if (m < Math.min(5, ctx.min) || out.length >= max || !UBY[z.temata[0]]) return; zm[z.id] = (zm[z.id] || 0) + m; left -= m;
+    out.push({ zeb: z.id, t: { ...UBY[z.temata[0]], n: z.n.split(' – ')[0] }, ts: nextTestOf(z.s), s: { k: 'zeb', m, pom: 'mobil, papír', lab: [z.dueN ? `${z.dueN} opakování` : '', z.next || ''].filter(Boolean).join(', pak ') } });
+  };
+  for (const z of ZP) if (z.day - today() <= 7) zadd(z);
+  // předměty se střídají: nejvýš 1 téma za blok a 2 za den z předmětu; test do týdne z OAC drží příprava v OAC cvičení, starší témata OAC ho nezdvojují
+  if (!used.sn) { used.sn = {}; for (const t of UT) if (((diag[t.id] || {}).h || []).some(x => x[0] === today())) used.sn[t.s] = (used.sn[t.s] || 0) + 1; }   // co už dnes bylo
+  const sn = used.sn, blok = {}, kryto = s => (s === 'OAC' || s === 'OACC') && ZP.some(z => z.s === 'OACC' && z.day - today() <= 7);
+  const pr = t => prio(t) / (kryto(t.s) ? 3 : 1);
   const opak = t => fazeOf(t) === 'opakovani' || (reviewDue(t) && lvOf(t) >= target(t));
   const add = (t, akt) => {
-    if (used.has(t.id) || left < 2 || out.length >= max) return;
+    if (used.has(t.id) || vZeb.has(t.id) || left < 2 || out.length >= max) return;
     if (ctx.kde === 'cesta' && PRAKT.has(t.s) && !opak(t)) return;              // na cestě praktické předměty jen jako opakování
     if (ctx.lehky && PRAKT.has(t.s) && fazeOf(t) === 'uceni') return;           // lehký blok: žádná nová praktická látka na papír
-    const s = stepFor(t, ctx.kde, left, akt); if (s.m > left + 3 || (s.f === 'uceni' && s.m < 8)) return; out.push({ t, s, ts: topicTest(t), akt }); used.add(t.id); left -= s.m;   // výklad pod 8 min nemá smysl
+    if (blok[t.s] || (sn[t.s] || 0) >= 2) return;
+    const s = stepFor(t, ctx.kde, left, akt); if (s.m > left + 3 || (s.f === 'uceni' && s.m < 8)) return; out.push({ t, s, ts: topicTest(t), akt }); blok[t.s] = 1; sn[t.s] = (sn[t.s] || 0) + 1; used.add(t.id); left -= s.m;   // výklad pod 8 min nemá smysl
   };
   // test do 7 dní: doma a ve škole nejdřív jeho témata (do 3 dní celý blok, jinak 3/4), v pořadí látky
-  const urg = sprints().filter(x => x.b.dd <= 7 && x.b.need > 0);
+  const urg = sprints().filter(x => x.b.dd <= 7 && x.b.need > 0 && !kryto(x.s));
   if (urg.length && ctx.kde !== 'cesta') {
     const S = new Set(urg.map(x => x.s)), share = urg[0].b.dd <= 3 ? 1 : 0.75;
     const cs = UT.filter(t => S.has(t.s) && prio(t) > 0 && (topicTest(t) || { day: 1e9 }).day - today() <= 7).sort((a, b) => a.id.localeCompare(b.id, 'cs', { numeric: true }));
     for (const t of cs) { if (ctx.min - left >= ctx.min * share) break; add(t, false); }
   }
   for (const t of aktTopics()) if ((ctx.kde === 'cesta') !== PRAKT.has(t.s)) add(t, true);   // dnešní praktické doma/v pauze, dnešní teorie na cestě
-  const cand = UT.filter(t => prio(t) > 0 && !used.has(t.id)).sort((a, b) => prio(b) * placeW(b, ctx.kde) - prio(a) * placeW(a, ctx.kde) || lvOf(a) - lvOf(b));
+  for (const z of ZP) if (z.day - today() > 7) zadd(z);
+  const cand = UT.filter(t => prio(t) > 0 && !used.has(t.id)).sort((a, b) => pr(b) * placeW(b, ctx.kde) - pr(a) * placeW(a, ctx.kde) || lvOf(a) - lvOf(b));
   for (const t of cand) add(t, false);
   return out;
 }
@@ -526,12 +541,38 @@ function ptCard() {
   c.append(top, el('h2', null, 'Periodická tabulka'), el('div', 'note', 'Kam patří prvek, který prvek je kde, elektronové konfigurace atomů a iontů. Co nevíš, přijde znovu dřív.'));
   const b = el('button', 'primary', 'Začít tabulku'); b.type = 'button'; b.onclick = startPT; c.appendChild(b); return c;
 }
+// jedno tlačítko napříč všemi předměty: „Dnes“ = první položka plánu dne, nebo ručně zvolený předmět
+function krokKarta(it, ctx) {
+  const c = el('div', 'unow' + (it.akt ? ' akt' : '')), top = el('div', 'row');
+  top.append(tag(it.t.s), el('span', 'note', `${it.s.m} min${it.ts ? ` · ${it.ts.n} ${inDays(it.ts.day - today())}` : ''}`));
+  c.append(top, el('h2', null, it.t.n), el('div', 'ustep', it.s.lab)); if (it.s.why) c.appendChild(el('div', 'note', it.s.why));
+  const b = el('button', 'primary', 'Začít'); b.type = 'button'; b.onclick = () => go2(it, ctx); c.appendChild(b); return c;
+}
+function temaKrok(s, ctx) {              // nejdůležitější téma předmětu mimo žebřík
+  const vZeb = new Set(zebPrace().flatMap(z => z.temata)), t = UT.filter(t => t.s === s && prio(t) > 0 && !vZeb.has(t.id)).sort((a, b) => prio(b) - prio(a))[0];
+  return t && { t, s: stepFor(t, ctx.kde, Math.max(25, ctx.min), false), ts: topicTest(t) };
+}
+function ucitExtra(box) {
+  const s = ZB.sel(), it = s && zebPrace().some(z => z.s === s) && temaKrok(s, autoCtx());
+  if (it) { const b = el('button', 'ghost uwide', `Jiné téma: ${it.t.n} ›`); b.type = 'button'; b.onclick = () => go2(it, autoCtx()); box.appendChild(b); }
+  if (PT && !PT.doneToday()) { const b = el('button', 'ghost uwide', `Denní tabulka (~3 min) · série ${PT.streak()}`); b.type = 'button'; b.onclick = startPT; box.appendChild(b); }
+}
+function ucitJedno(box) {
+  if (ZB.plno()) return ZB.draw(box);
+  const a0 = autoCtx(), ctx = { ...a0, min: Math.max(25, a0.min), mock: false }, sel = ZB.sel(), ZP = zebPrace();
+  const it = sel ? (ZP.some(z => z.s === sel) ? { zeb: 1, t: { s: sel } } : temaKrok(sel, ctx)) : plan(ctx)[0] || (ZP[0] && { zeb: 1, t: { s: ZP[0].s } });   // dávky hotové → nejbližší test
+  const w = el('div', 'zb-chips'), td = s => (nextTestOf(s) || { day: 1e9 }).day;
+  for (const s of [null, ...[...SUBJS].sort((a, b) => td(a) - td(b))]) { const b = el('button', 'zb-chip' + (sel === s ? ' on' : ''), s ? SUBJN[s] : 'Dnes'); b.type = 'button'; b.onclick = () => { ZB.vyber(s); renderUcit(); }; w.appendChild(b); }
+  const x0 = ucitJedno.x || 0; w.onscroll = () => { ucitJedno.x = w.scrollLeft; }; box.appendChild(w); w.scrollLeft = x0;
+  if (it && it.zeb || ZB.rozdelano()) { if (!ZB.rozdelano()) ZB.focus(it.t.s); if (ZB.draw(box) !== false) return; }
+  if (it && !it.zeb) box.appendChild(krokKarta(it, ctx)); else box.appendChild(panel(null, el('p', null, `${sel ? SUBJN[sel] + ': teď' : 'Teď'} nic nehoří. Téma si můžeš vybrat v Mapě.`)));
+  const more = el('details', 'zb-more'); more.appendChild(el('summary', null, 'Další možnosti')); ucitExtra(more); if (more.children.length > 1) box.appendChild(more);
+}
 function renderUcit() {
   if (!UC) return;
   const box = $('uMain'); box.textContent = ''; box.classList.add('fresh'); delete box.dataset.si;
   if (UQ) return drawUQ();
-  if (ZB && ZB.has() && set.styl !== 'bloky' && !UPLAN && ZB.draw(box) !== false) return;     // jedno tlačítko (výchozí)
-  if (UPLAN) { const b = el('button', 'ghost uwide', '‹ Zpět na jedno tlačítko'); b.type = 'button'; b.onclick = () => { UPLAN = false; renderUcit(); }; box.appendChild(b); }
+  if (ZB && ZB.has() && set.styl !== 'bloky') return ucitJedno(box);     // jedno tlačítko (výchozí)
   logDebt();
   const ctx = autoCtx(), p = plan(ctx);
   // 1) sprint nebo nejbližší test jednou větou
@@ -565,7 +606,7 @@ function renderUcit() {
     c.append(top, el('h2', null, it.mock ? SUBJN[it.mock] : it.t.n), el('div', 'ustep', it.s.lab));
     if (it.s.why) c.appendChild(el('div', 'note', it.s.why));
     if (it.s.co) { const dl = el('dl', 'uzadl'); for (const [k, v] of [['Co', it.s.co], ['S čím', it.s.pom], ['Splněno, když', it.s.krit]]) if (v) dl.append(el('dt', null, k), el('dd', null, v)); c.appendChild(dl); }
-    if (!it.mock) c.appendChild(ladder(it.t));
+    if (!it.mock && !it.zeb) c.appendChild(ladder(it.t));
     const b = el('button', 'primary', 'Začít'); b.type = 'button'; b.onclick = () => go2(it, ctx); c.appendChild(b);
     box.appendChild(c);
     if (p.length > 1) {
@@ -588,14 +629,26 @@ function sparkline(vals) {
   const s = `<svg viewBox="0 0 ${w} ${h}" class="spark" role="img" aria-label="vývoj dluhu"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="${X(n - 1)}" cy="${Y(vals[n - 1])}" r="4" fill="currentColor"/></svg>`;
   const d = el('div'); d.innerHTML = s; return d.firstChild;
 }
+function dnesPanel(box) {                // plán dne: všechny předměty v jednom seznamu po blocích
+  const dp = dayPlan(), pd = panel('Dnes');
+  if (!dp.length) pd.appendChild(el('p', 'note', 'Na dnešek už žádný učební blok nezbývá. Odpočívej.'));
+  for (const x of dp) {
+    const bl = el('div', 'pblock' + (x.cur ? ' cur' : ''));
+    const hd = el('div', 'row'); hd.append(el('span', 'ptime', `${x.b.a}–${x.b.b}`), ...(() => { const co = x.b.co.replace(/^\s*\p{Extended_Pictographic}\uFE0F?\s*/u, ''); return co.toLowerCase().startsWith(KDEI[x.ctx.kde].toLowerCase()) ? [el('b', null, co)] : [el('span', 'pk ' + x.ctx.kde, KDEI[x.ctx.kde]), el('b', null, co)]; })());
+    bl.appendChild(hd);
+    const ul = el('div', 'list');
+    if (!x.items.length) ul.appendChild(el('div', 'note', x.b.t === 'cesta' ? 'opakování v appce nebo odpočinek' : 'volno na cokoli z Mapy'));
+    for (const it of x.items) { const r = el('button', 'urow dnes'); r.type = 'button'; r.append(tag(it.mock || it.t.s), el('span', 't', it.mock ? `${it.s.lab} · ${it.s.pom}` : `${it.akt ? '● ' : ''}${it.t.n} – ${it.zeb ? it.s.lab : it.s.lab.split(' – ')[0].toLowerCase()}`), el('span', 'note', it.s.m + ' min')); r.onclick = () => { go('ucit'); go2(it, x.ctx); }; ul.appendChild(r); }
+    bl.appendChild(ul); pd.appendChild(bl);
+  }
+  pd.appendChild(el('div', 'note', '● = čerstvá látka z posledních přednášek (aktuální kolej), ostatní = dohánění. Plán se přepočítá po každém splněném kroku.'));
+  box.appendChild(pd);
+}
 function renderPlan() {
   if (!UC || !SEM) return;
   let box = $('pMain'); box.textContent = ''; logDebt();
-  { const SM = ZB && ZB.has() ? ZB.summary() : [], z = SM.find(x => x.id === ZB.picked()) || SM[0];
-    if (z) {
-      const pd = panel('Dnes'); pd.appendChild(el('p', null, `${SUBJN[z.s]}: ${z.dueN ? `nejdřív ${z.dueN} opakování, pak ` : ''}${z.next ? `„${z.next}“` : 'opakování a test nanečisto'}.`));
-      const b = el('button', 'primary', 'Začít'); b.type = 'button'; b.onclick = () => go('ucit'); pd.appendChild(b); box.appendChild(pd);
-    }
+  dnesPanel(box);
+  { const SM = ZB && ZB.has() ? ZB.summary() : [];
     // příprava na každý předmět s testem do 3 týdnů (jinak nejbližší): skládá se sama z termínu a z toho, co neumím
     const near = SUBJS.map(s => ({ s, t: nextTestOf(s), z: SM.find(x => x.s === s) })).filter(x => x.t && !(x.s === 'OAC' && SM.some(y => y.s === 'OACC'))).sort((a, b) => a.t.day - b.t.day);
     for (const x of near.filter((x, i) => !i || x.t.day - today() <= 21)) {
@@ -614,21 +667,7 @@ function renderPlan() {
       .filter(x => x.day >= td).sort((a, b) => a.day - b.day).filter((x, i, a) => a.findIndex(y => (y.s === x.s || y.s.slice(0, 3) === x.s.slice(0, 3)) && y.day === x.day) === i).slice(0, 10);
     for (const x of all) { const r = el('div', 'ptest' + (x.day - td <= 10 ? ' sprint' : '')); r.append(tag(x.s), el('span', 't', `${x.n} ${fmtD(x.day)}`), el('span', 'note', inDays(x.day - td))); L.appendChild(r); }
     pt.appendChild(L); box.appendChild(pt);
-    const fold = el('details', 'panel fold'); fold.appendChild(el('summary', null, 'Bloky podle rozvrhu')); box.appendChild(fold); box = fold; }
-  // dnes
-  const dp = dayPlan(), pd = panel('Dnes');
-  if (!dp.length) pd.appendChild(el('p', 'note', 'Na dnešek už žádný učební blok nezbývá. Odpočívej.'));
-  for (const x of dp) {
-    const bl = el('div', 'pblock' + (x.cur ? ' cur' : ''));
-    const hd = el('div', 'row'); hd.append(el('span', 'ptime', `${x.b.a}–${x.b.b}`), ...(() => { const co = x.b.co.replace(/^\s*\p{Extended_Pictographic}\uFE0F?\s*/u, ''); return co.toLowerCase().startsWith(KDEI[x.ctx.kde].toLowerCase()) ? [el('b', null, co)] : [el('span', 'pk ' + x.ctx.kde, KDEI[x.ctx.kde]), el('b', null, co)]; })());
-    bl.appendChild(hd);
-    const ul = el('div', 'list');
-    if (!x.items.length) ul.appendChild(el('div', 'note', x.b.t === 'cesta' ? 'opakování v appce nebo odpočinek' : 'volno na cokoli z Mapy'));
-    for (const it of x.items) { const r = el('button', 'urow'); r.type = 'button'; r.append(el('i', 'dot ' + (it.mock ? 'u-x' : STC[stOf(it.t)])), el('span', 't', it.mock ? `${it.s.lab} · ${it.s.pom}` : `${it.akt ? '● ' : ''}${it.t.n} – ${it.s.lab.toLowerCase()} · ${it.s.pom}`), el('span', 'note', it.s.m + ' min')); r.onclick = () => { go('ucit'); go2(it, x.ctx); }; ul.appendChild(r); }
-    bl.appendChild(ul); pd.appendChild(bl);
-  }
-  pd.appendChild(el('div', 'note', '● = čerstvá látka z posledních přednášek (aktuální kolej), ostatní = dohánění. Plán se přepočítá po každém splněném kroku.'));
-  box.appendChild(pd);
+    const fold = el('details', 'panel fold'); fold.appendChild(el('summary', null, 'Podrobnosti: připravenost a dluh')); box.appendChild(fold); box = fold; }
   // testy
   const pt = panel('Testy a sprinty'), ul = el('div', 'list');
   for (const s of SUBJS) {
@@ -655,7 +694,7 @@ function renderPlan() {
   pdl.append(bars, el('div', 'note', 'Dluh = kolik minut chybí, aby každé probrané téma bylo aspoň na své cílové vrstvě.'));
   box.appendChild(pdl);
 }
-function go2(it, ctx) { if (it.mock) return startMock(it.mock); if (it.s.k === 'diag') startDiag(1, [it.t]); else if (it.s.k === 'rev') startLearn(it.t, ctx, true); else startLearn(it.t, ctx); }
+function go2(it, ctx) { if (it.zeb) { ZB.vyber(it.t.s); return go('ucit'); } if (it.mock) return startMock(it.mock); if (it.s.k === 'diag') startDiag(1, [it.t]); else if (it.s.k === 'rev') startLearn(it.t, ctx, true); else startLearn(it.t, ctx); }
 // žebřík vrstev (animovaný ukazatel, kde v tématu jsi)
 function ladder(t) {
   const d = el('div', 'ladder'), lv = lvOf(t), st = stOf(t);
@@ -676,7 +715,7 @@ function zebPart(p, z) {                 // příprava (žebřík) uvnitř svéh
   const info = ['odhad, kolik umíš', z.dueN ? `k opakování ${z.dueN}` : 'nic k opakování', z.next ? `další krok: ${z.next}` : 'všechny kroky prošlé'];
   if (z.lp) info.push(`papírový test: ${String(z.lp.pts).replace('.', ',')} b`); if (z.lm) info.push(`nanečisto: ~${z.lm.pts} b`);
   p.appendChild(el('p', 'note', info.join(' · ')));
-  const b = el('button', 'primary', 'Pokračovat'); b.type = 'button'; b.onclick = () => { ZB.pick(z.id); go('ucit'); }; p.appendChild(b);
+  const b = el('button', 'primary', 'Pokračovat'); b.type = 'button'; b.onclick = () => { ZB.vyber(z.s); go('ucit'); }; p.appendChild(b);
 }
 function renderMapa() {
   if (!UC) return; let box = $('mMain'); box.textContent = '';
@@ -1082,8 +1121,7 @@ Promise.all([fetch('cards.json').then(r => r.json()), fetch('semestr.json').then
     subj: s => SUBJN[s] || s, mathify,
     test: z => { const d = z.test && isoToDay(z.test); return d >= today() ? { day: d, n: ((UC ? UC.tests : []).find(x => x.s === z.s && x.d === z.test) || { n: 'test' }).n } : nextTestOf(z.s); },
     prio: z => { const d = z.test && isoToDay(z.test); return d >= today() ? d : (nextTestOf(z.s) || { day: 1e9 }).day; },   // předmět s nejbližším testem první
-    extra: box => { const o = el('button', 'ghost uwide', 'Ostatní předměty podle plánu ›'); o.type = 'button'; o.onclick = () => { UPLAN = true; renderUcit(); window.scrollTo({ top: 0 }); }; box.appendChild(o);
-      if (PT && !PT.doneToday()) { const b = el('button', 'ghost uwide', `Denní tabulka (~3 min) · série ${PT.streak()}`); b.type = 'button'; b.onclick = startPT; box.appendChild(b); } } });
+    extra: ucitExtra });
   if (uc) { UC = uc; UT = uc.topics.filter(t => !NEDELAM.test(t.n)); UBY = Object.fromEntries(UT.map(t => [t.id, t])); }
   DATA = d; SEM = sm; CARDS = d.cards; BYID = Object.fromEntries(CARDS.map(c => [c.id, c])); W1 = isoToDay(d.w1);
   const tm = new Map();

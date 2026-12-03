@@ -561,3 +561,4 @@ html,body{overflow-x:hidden}
 .sc-bil{display:grid;gap:4px;margin:10px 0}.sc-r{display:grid;grid-template-columns:26px 1fr 46px 1fr 26px;align-items:center;gap:6px;text-align:center;font-size:14px}
 .sc-r .tr{height:10px;display:flex}.sc-r .tr.l{justify-content:flex-end}.sc-r i{height:100%;border-radius:5px;background:var(--again);transition:width .35s}.sc-r.ok i{background:var(--good)}
 .zb-vaha{margin:2px 0 6px}
+.urow.dnes{grid-template-columns:52px 1fr auto}.urow.dnes>:first-child{justify-self:start}

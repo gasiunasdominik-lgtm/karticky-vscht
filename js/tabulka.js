@@ -65,6 +65,11 @@ for (const p of [1, 2, 3, 4, 5, 6]) {
   for (const z of ZS.filter(z => per(z) === p)) if (z <= 57 || z >= 78 && z <= 82) { addI('cfg:' + SY[z], { t: 'cfg', z }); if (p >= 2) addI('who:' + SY[z], { t: 'who', z }); }
   for (const [s, q] of IONS) if (per(BY[s]) === p) addI(`ion:${s}${q}`, { t: 'ion', z: BY[s], q });
 }
+// důležitost: co je v testech a názvosloví běžné, jde dřív; vzácné prvky až nakonec
+const RARE = new Set('Sc Ga Ge As Se Kr Rb Y Zr Nb Mo Tc Ru Rh In Sb Te Xe Cs La Hf Ta W Re Os Ir Tl Bi Po At Rn'.split(' '));
+const imp = it => RARE.has(SY[it.z]) ? 1 : 2;
+// pravidlo, na kterém položka stojí (nové pravidlo se nejdřív vysvětlí na jiném prvku)
+const ruleOf = it => { const o = pos(it.z); if (it.t === 'ion') return it.q < 0 ? 'ion-' : 'ion+' + (o.blk === 'd' ? 'd' : ''); if (it.t === 'cfg') return EXC[it.z] ? 'vyj' : 'cfg' + o.blk; return 'kde' + o.blk + (o.blk === 'p' && o.p <= 3 ? '23' : ''); };
 const GAPS = [0, 1, 2, 4, 8, 16, 30];
 const KEY = 'k_pt';
 export function initPT(A) {          // A = { el, H, $, today, btns, ls, save(), mathify }
@@ -72,13 +77,13 @@ export function initPT(A) {          // A = { el, H, $, today, btns, ls, save(),
   const store = () => { A.ls.set(KEY, S); A.save(); };
   const st = k => S.it[k];
   const due = () => ITEMS.filter(i => st(i.k) && st(i.k).nx <= A.today());
-  const fresh = () => ITEMS.filter(i => !st(i.k));
+  const fresh = () => ITEMS.filter(i => !st(i.k)).sort((a, b) => imp(b) - imp(a));   // stabilní: uvnitř platí osnova
   const doneToday = () => !!S.days[A.today()];
   const streak = () => { let n = 0, d = A.today() - (doneToday() ? 0 : 1); while (S.days[d]) { n++; d--; } return n; };
   const known = () => ITEMS.filter(i => st(i.k) && st(i.k).b >= 3).length;
   let R = null;
   function build() {
-    const d = due().sort((a, b) => st(a.k).b - st(b.k).b || st(a.k).nx - st(b.k).nx);
+    const d = due().sort((a, b) => imp(b) - imp(a) || st(a.k).b - st(b.k).b || st(a.k).nx - st(b.k).nx);
     const nNew = (S.last ?? 1) >= 0.7 ? 4 : 1;
     const pick = [...d.slice(0, 10)];
     const fr = fresh(); let added = 0;
@@ -86,8 +91,10 @@ export function initPT(A) {          // A = { el, H, $, today, btns, ls, save(),
     for (const i of fr.slice(added)) { if (pick.length >= 6) break; pick.push(i); }   // aspoň 6 otázek, i když nic není na řadě
     return pick.sort(() => Math.random() - .5);
   }
-  function grade(it, ok, slow) {
-    const r = st(it.k) || { b: 0 }; const b = ok ? (slow ? Math.max(r.b, 1) : Math.min(6, r.b + 1)) : 0;
+  function grade(it, ok, slow, fast) {
+    const r = st(it.k) || { b: 0 }, nov = !st(it.k);   // co umíš hned a rychle, nechodí každý den (poloha se nedá uhodnout → rovnou 3)
+    const up = !fast || R.again.has(it.k) ? 1 : nov ? (it.t === 'pos' ? 3 : 2) : 2;
+    const b = ok ? (slow ? Math.max(r.b, 1) : Math.min(6, r.b + up)) : 0;
     S.it[it.k] = { b, nx: A.today() + (ok ? GAPS[b] || 1 : 0), ts: Date.now() };
     R.res.push(ok && !slow ? 1 : ok ? .5 : 0); if (!ok && !R.again.has(it.k)) { R.again.add(it.k); R.q.push(it); }
     store();
@@ -98,7 +105,8 @@ export function initPT(A) {          // A = { el, H, $, today, btns, ls, save(),
     for (let p = 1; p <= 6; p++) for (let c = 1; c <= 18; c++) {
       const z = ZS.find(z => { const o = pos(z); return o.p === p && o.g === c; });
       const cell = A.el(z ? 'button' : 'span', 'pt-c' + (z ? ' b-' + pos(z).blk : ' pt-e'));
-      if (z) { cell.type = 'button'; cell.dataset.z = z; if (mark && mark[z]) { cell.classList.add(mark[z]); cell.textContent = SY[z]; } if (onTap) cell.onclick = () => onTap(z, cell); else cell.disabled = true; }
+      if (z) { cell.type = 'button'; cell.dataset.z = z; if (mark && mark[z]) { cell.classList.add(mark[z]); if (mark[z] !== 'pt-hl') cell.textContent = SY[z]; }   // pt-hl = hledaný prvek: značku nesmí prozradit
+        if (onTap) cell.onclick = () => onTap(z, cell); else cell.disabled = true; }
       g.appendChild(cell);
     }
     return g;
@@ -114,6 +122,30 @@ export function initPT(A) {          // A = { el, H, $, today, btns, ls, save(),
     if (it.q < 0) s += ' Anion elektrony přibírá do první volné slupky.';
     return s;
   }
+  // ---- animované vysvětlení: cesta po periodě / plnění orbitalů
+  function walk(z) {
+    const o = pos(z), a = START[o.p], g = table(null, null); g.classList.add('pt-walk');
+    g.querySelectorAll('.pt-c[data-z]').forEach(c => { const x = +c.dataset.z; if (x < a || x > z) return; c.textContent = SY[x]; c.classList.add(x === z ? 'pt-ok' : 'pt-st'); c.style.animationDelay = (x - a) * 130 + 'ms'; });
+    return g;
+  }
+  function boxes(z, q) {
+    const at = confOf(z), io = confOf(z, q), all = { ...at }; for (const k in io) all[k] = Math.max(all[k] || 0, io[k]);
+    const core = NOBLE.find(([n]) => n < Math.min(z, z - q) && Object.entries(fill(n)).every(([k, v]) => (io[k] || 0) >= v)), base = core ? fill(core[0]) : {}, w = A.el('div', 'ob'); let t = 0;
+    if (core) w.appendChild(A.el('span', 'ob-c', `[${core[1]}]`));
+    for (const k of ORD.filter(k => all[k] > 0 && !base[k])) {
+      const g = A.el('span', 'ob-g'), bx = A.el('span', 'ob-b'), n = CAP[k[1]] / 2;
+      const cs = Array.from({ length: n }, () => { const c = A.el('i'); bx.appendChild(c); return c; });
+      for (let e = 0; e < all[k]; e++) { const x = A.el('b', e >= (io[k] || 0) ? 'gone' : e >= (at[k] || 0) ? 'plus' : '', e < n ? '↑' : '↓'); x.style.animationDelay = (x.className === 'gone' ? 2600 : 160 * t++) + 'ms'; cs[e % n].appendChild(x); }
+      g.append(bx, A.el('span', 'note', k)); w.appendChild(g);
+    }
+    return w;
+  }
+  const anim = it => it.t === 'pos' || it.t === 'who' ? walk(it.z) : boxes(it.z, it.q || 0);
+  function intro(box, it, rule) {        // nové pravidlo na jiném prvku, až pak otázka
+    const ex = ITEMS.find(x => x.t === it.t && x.z !== it.z && ruleOf(x) === rule) || it, c = A.el('div', 'card ucard');
+    c.append(A.el('div', 'meta', 'Nejdřív ukázka'), A.el('div', 'q', it.t === 'pos' || it.t === 'who' ? `Jak najít ${SY[ex.z]} (${NM[ex.z]})` : `Konfigurace ${SY[ex.z]}${ex.q ? qn(ex.q) : ''}: ${conf(ex.z, ex.q || 0)}`), anim(ex), A.el('div', 'note pt-why', why(ex)));
+    box.append(c, A.btns([['Zkusím to', 'primary', () => { S.rules = { ...S.rules, [rule]: 1 }; store(); R.redraw(); }]]));
+  }
   function opts(it) {
     if (it.t === 'who') { const o = pos(it.z); const near = ZS.filter(z => z !== it.z && (Math.abs(pos(z).g - o.g) <= 1 && Math.abs(pos(z).p - o.p) <= 1)).map(z => SY[z]); return shuf([SY[it.z], ...shuf(near).slice(0, 3)]); }
     return shuf([conf(it.z, it.q || 0), ...wrongConfs(it.z, it.q || 0)]);
@@ -123,25 +155,31 @@ export function initPT(A) {          // A = { el, H, $, today, btns, ls, save(),
     const it = R.q[R.i];
     const top = A.el('div', 'stop'); const end = A.el('button', 'ghost', 'Konec'); end.type = 'button'; end.onclick = () => R.close(); const pg = A.el('div', 'prog'), bar = A.el('i');
     bar.style.width = Math.round(R.i / R.q.length * 100) + '%'; pg.appendChild(bar); top.append(end, pg, A.el('span', 'note', `Tabulka ${R.i + 1}/${R.q.length}`)); box.appendChild(top);
+    const rule = ruleOf(it);
+    if (!st(it.k) && !(S.rules || {})[rule] && !ITEMS.some(x => st(x.k) && st(x.k).b >= 2 && ruleOf(x) === rule)) return intro(box, it, rule);
     const c = A.el('div', 'card ucard'); box.appendChild(c);
     const lab = { pos: 'Kde v tabulce je', who: 'Který prvek je na zvýrazněném místě?', cfg: 'Elektronová konfigurace', ion: 'Elektronová konfigurace iontu' }[it.t];
     const nm = it.t === 'ion' ? `${SY[it.z]}${qn(it.q)}` : `${SY[it.z]} (${NM[it.z]})`;
     c.append(A.el('div', 'meta', 'Denní tabulka · ' + (st(it.k) ? 'opakování' : 'nové')), A.el('div', 'q', it.t === 'who' ? lab : `${lab} ${nm}?`));
     const t0 = Date.now(), lim = it.t === 'pos' || it.t === 'who' ? 10 : 25;
-    const after = (ok) => {
-      const sec = (Date.now() - t0) / 1000, slow = ok && sec > lim; grade(it, ok, slow);
+    let nb = null; const after = (ok) => {
+      if (nb) nb.remove();
+      const sec = (Date.now() - t0) / 1000, slow = ok && sec > lim; grade(it, ok, slow, ok && sec < lim / 2);
       c.append(A.el('div', 'meta', ok ? (slow ? `Správně, ale ${Math.round(sec)} s – zopakuju dřív` : 'Správně') : 'Špatně – vrátí se na konci kola'),
-        A.el('div', 'a', it.t === 'pos' || it.t === 'who' ? `${SY[it.z]} – ${NM[it.z]}: ${pos(it.z).p}. perioda, ${pos(it.z).g}. skupina` : conf(it.z, it.q || 0)), A.el('div', 'note pt-why', why(it)));
+        A.el('div', 'a', it.t === 'pos' || it.t === 'who' ? `${SY[it.z]} – ${NM[it.z]}: ${pos(it.z).p}. perioda, ${pos(it.z).g}. skupina` : conf(it.z, it.q || 0)));
+      if (!ok || slow) { const g = c.querySelector('.pt-grid'); if (g && it.t !== 'cfg' && it.t !== 'ion') g.remove(); c.appendChild(anim(it)); }
+      c.appendChild(A.el('div', 'note pt-why', why(it)));
       box.appendChild(A.btns([['Další', 'primary', () => { R.i++; R.redraw(); }]]));
     };
+    let done = false;
     if (it.t === 'pos') {
-      let done = false;
       c.appendChild(table((z, cell) => { if (done) return; done = true; const ok = z === it.z; const m = { [it.z]: 'pt-ok' }; if (!ok) m[z] = 'pt-bad'; c.querySelector('.pt-grid').replaceWith(table(null, m)); after(ok); }));
     } else {
       if (it.t === 'who') c.appendChild(table(null, { [it.z]: 'pt-hl' }));
-      const ow = A.el('div', 'pt-opts'); c.appendChild(ow); const good = it.t === 'who' ? SY[it.z] : conf(it.z, it.q || 0); let done = false;
+      const ow = A.el('div', 'pt-opts'); c.appendChild(ow); const good = it.t === 'who' ? SY[it.z] : conf(it.z, it.q || 0);
       for (const o of opts(it)) { const b = A.el('button', 'pt-o', o); b.type = 'button'; b.onclick = () => { if (done) return; done = true; ow.querySelectorAll('button').forEach(x => { x.disabled = true; if (x.textContent === good) x.classList.add('ok'); }); if (o !== good) b.classList.add('bad'); if (it.t === 'who') c.querySelector('.pt-grid').replaceWith(table(null, { [it.z]: 'pt-ok' })); after(o === good); }; ow.appendChild(b); }
     }
+    nb = A.btns([['Nevím – vysvětli', 'ghost', () => { if (done) return; done = true; c.querySelectorAll('.pt-o,.pt-c').forEach(x => { x.disabled = true; }); after(false); }]]); box.appendChild(nb);
   }
   function result(box) {
     const ok = R.res.filter(x => x === 1).length, n = R.res.length; S.last = n ? R.res.reduce((a, b) => a + b, 0) / n : 1; S.days[A.today()] = true; store();
@@ -151,7 +189,7 @@ export function initPT(A) {          // A = { el, H, $, today, btns, ls, save(),
   }
   return {
     payload: () => JSON.stringify(S),
-    merge(v) { let ch = false; for (const [k, r] of Object.entries(v.it || {})) if (!S.it[k] || (r.ts || 0) > (S.it[k].ts || 0)) { S.it[k] = r; ch = true; } for (const d in v.days || {}) if (!S.days[d]) { S.days[d] = true; ch = true; } A.ls.set(KEY, S); return ch; },
+    merge(v) { let ch = false; for (const [k, r] of Object.entries(v.it || {})) if (!S.it[k] || (r.ts || 0) > (S.it[k].ts || 0)) { S.it[k] = r; ch = true; } for (const d in v.days || {}) if (!S.days[d]) { S.days[d] = true; ch = true; } S.rules = { ...v.rules, ...S.rules }; A.ls.set(KEY, S); return ch; },
     doneToday, streak, known, total: ITEMS.length, dueN: () => due().length,
     start(onClose, redraw) { R = { q: build(), i: 0, res: [], again: new Set(), close: onClose, redraw }; },
     draw(box) { if (R.i >= R.q.length) return result(box); draw(box); },

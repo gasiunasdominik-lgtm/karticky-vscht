@@ -165,7 +165,7 @@ export function initPT(A) {          // A = { el, H, $, today, btns, ls, save(),
     let nb = null; const after = (ok) => {
       if (nb) nb.remove();
       const sec = (Date.now() - t0) / 1000, slow = ok && sec > lim; grade(it, ok, slow, ok && sec < lim / 2);
-      c.append(A.el('div', 'meta', ok ? (slow ? `Správně, ale ${Math.round(sec)} s – zopakuju dřív` : 'Správně') : 'Špatně – vrátí se na konci kola'),
+      c.append(A.el('div', 'meta', ok ? (slow ? `Správně, ale ${Math.round(sec)} s – zopakuju dřív` : 'Správně') : 'Vrátí se na konci kola'),
         A.el('div', 'a', it.t === 'pos' || it.t === 'who' ? `${SY[it.z]} – ${NM[it.z]}: ${pos(it.z).p}. perioda, ${pos(it.z).g}. skupina` : conf(it.z, it.q || 0)));
       if (!ok || slow) { const g = c.querySelector('.pt-grid'); if (g && it.t !== 'cfg' && it.t !== 'ion') g.remove(); c.appendChild(anim(it)); }
       c.appendChild(A.el('div', 'note pt-why', why(it)));

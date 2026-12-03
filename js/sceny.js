@@ -16,7 +16,7 @@ export function atomy(f) {               // 'Cr₂O₇²⁻' → { a: {Cr:2,O:7}
   return st.length === 1 && Object.keys(st[0]).length ? { a: st[0], q } : null;
 }
 export function rozeber(txt) {           // první úplná a vyčíslená rovnice v textu → { L: [[n, vzorec]], R: [...] }
-  const s = (txt || '').replace(/<[^>]+>/g, '').replace(/&gt;/g, '>').replace(/\s*\((?!.*→).*$/, '').replace(/[↑↓]/g, '').trim(), p = s.split('→');
+  const s = (txt || '').replace(/<[^>]+>/g, '').replace(/&gt;/g, '>').replace(/\s+\((?!.*→).*$/, '').replace(/[↑↓]/g, '').trim(), p = s.split('→');
   if (p.length !== 2) return null;
   const side = x => x.trim().split(/\s+\+\s+/).map(t => { const m = t.trim().match(/^(\d+)?\s*(\S+)$/); return m && atomy(m[2]) ? [+(m[1] || 1), m[2]] : null; });
   const L = side(p[0]), R = side(p[1]); if (L.includes(null) || R.includes(null)) return null;
@@ -79,9 +79,47 @@ function scena(A, S) {
   b1.onclick = () => { i--; show(); }; b2.onclick = () => { i = (i + 1) % S.kroky.length; show(); };
   row.append(b1, b2); w.append(st, n, row); show(); return w;
 }
+// ---- vysvětlení spočítané přímo z úlohy: oxidační číslo a valenční elektrony
+const SKUP = [['NH₃', 0], ['H₂O', 0], ['NH₄', 1], ['S₂O₃', -2], ['SO₄', -2], ['ClO₄', -1], ['NO₃', -1], ['CN', -1], ['OH', -1], ['CO', 0], ['en', 0], ['Cl', -1], ['Br', -1], ['F', -1], ['I', -1], ['K', 1], ['Na', 1], ['Cs', 1], ['Li', 1]];
+const PRAV = { O: -2, H: 1, F: -1, Li: 1, Na: 1, K: 1, Cs: 1, Mg: 2, Ca: 2, Ba: 2, Al: 3 };
+const VAL = { H: 1, Be: 2, B: 3, Al: 3, C: 4, Si: 4, N: 5, P: 5, As: 5, Sb: 5, O: 6, S: 6, Se: 6, Te: 6, F: 7, Cl: 7, Br: 7, I: 7, Xe: 8, Kr: 8 };
+const ROM = ['0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'], zn = n => (n > 0 ? '+' : n < 0 ? '-' : '') + Math.abs(n), naboj = n => n ? zn(n) : '0';
+function kusy(f, el) {                   // 'K₄[Fe(CN)₆]' → [['K',4,+1],['Fe',1,null],['CN',6,−1]]; null = neumím
+  const a = atomy(f.replace(/en/g, 'C')); if (!a) return null; const out = [];
+  if (!f.includes('[')) { for (const e in a.a) { if (e !== el && !(e in PRAV)) return null; out.push([e, a.a[e], e === el ? null : PRAV[e]]); } return { L: out, q: a.q }; }
+  const s = f.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]*[⁺⁻]$/, ''); let i = 0; const nm = () => { let t = ''; while (i < s.length && s[i] in SUBN) t += SUBN[s[i++]]; return t ? +t : 1; };
+  while (i < s.length) {
+    if ('[]'.includes(s[i])) { i++; if (s[i] in SUBN) return null; continue; }
+    const zav = s[i] === '('; if (zav) i++; let g = !zav && s.startsWith(el, i) ? [el, null] : SKUP.find(x => s.startsWith(x[0], i)); if (!g) return null; i += g[0].length; if (zav && s[i++] !== ')') return null; out.push([g[0], nm(), g[1]]);
+  }
+  return { L: out, q: a.q };
+}
+const tx = t => `\\text{${t.replace(/[₀-₉]/g, d => `}_{${SUBN[d]}}\\text{`)}}`.replace(/\\text\{\}/g, '');
+function oxScena(f, el, ans) {
+  const K = kusy(f, el); if (!K) return null; const X = K.L.filter(x => x[2] == null); if (X.length !== 1) return null;
+  const n = X[0][1], Z = K.L.filter(x => x[2] != null), sum = Z.reduce((a, x) => a + x[1] * x[2], 0), x = (K.q - sum) / n, ax = `${n > 1 ? n : ''}x`;
+  const r = (ans || '').replace('−', '-').replace('+', ''), v = r.replace('-', ''), got = (ROM.includes(v) ? ROM.indexOf(v) : parseInt(v, 10)) * (r.startsWith('-') ? -1 : 1);
+  if (got !== x) return null;            // vysvětlení musí vyjít stejně jako odpověď v úloze
+  const par = v2 => v2 < 0 ? `(${v2})` : `${v2}`;
+  return { kroky: [['Rozeber látku na části a spočítej kusy.', K.L.map(([e, c], j) => [e + j, `${j ? '\\;\\;' : ''}${c}\\times${tx(e)}`])],
+    [`Co znáš: ${Z.map(([e, , q]) => `${e} = ${naboj(q)}`).join(', ') || 'nic dalšího'}. Hledané ${el} je x.`, K.L.map(([e, c, q], j) => [e + j, (j ? '+' : '') + (q == null ? ax : `${c}\\cdot${par(q)}`)])],
+    [`Součet = náboj celé látky (${naboj(K.q)}).`, [...K.L.map(([e, c, q], j) => [e + j, (j ? '+' : '') + (q == null ? ax : `${c}\\cdot${par(q)}`)]), ['=', '='], ['q', naboj(K.q)]]],
+    ['Sečti, co znáš.', [[X[0][0] + K.L.indexOf(X[0]), ax], ...(sum ? [['s', zn(sum)]] : []), ['=', '='], ['q', naboj(K.q)]]],
+    [`${el} má oxidační číslo ${naboj(x)}.`, [[X[0][0] + K.L.indexOf(X[0]), 'x'], ['=', '='], ['q', naboj(x)]]]] };
+}
+function valScena(f, ans) {
+  const K = atomy(f); if (!K || Object.keys(K.a).some(e => !(e in VAL))) return null; const E = Object.entries(K.a), s = E.reduce((a, [e, n]) => a + n * VAL[e], 0); if (s - K.q !== +ans) return null;
+  const kr = [['Kolik je kterých atomů?', E.map(([e, n], j) => [e, `${j ? '\\;\\;' : ''}${n}\\times${tx(e)}`])], ['Každý atom dá tolik elektronů, jaké je číslo skupiny bez desítky.', E.map(([e, n], j) => [e, `${j ? '+' : ''}${n}\\cdot ${VAL[e]}`])], ['Sečti.', [['s', `${s}`]]]];
+  if (K.q) kr.push([K.q < 0 ? `Náboj ${K.q}: elektrony navíc, přičti ${-K.q}.` : `Náboj +${K.q}: elektrony chybí, odečti ${K.q}.`, [['s', `${s}`], ['q', zn(-K.q)], ['=', '='], ['v', `${s - K.q}`]]]);
+  return { kroky: kr };
+}
+export function zUlohy(u) {
+  const q = (u.q || '').replace(/<[^>]+>/g, ''); let m = q.match(/^(?:Ox\.|Oxidační) číslo ([A-Z][a-z]?) v (\S+?)\?/); if (m) return oxScena(m[2], m[1], u.a);
+  m = q.match(/^Kolik valenčních elektronů má (\S+)\?/); return m ? valScena(m[1], u.a) : null;
+}
 // vysvětlení ke kroku žebříku; u = úloha (po chybě): umí-li se z ní vyčíst rovnice, ukáže se přímo ta
 export function vizual(A, key, u) {
-  if (u) { const e = u.puz ? { L: u.puz.L, R: u.puz.R } : rozeber(u.a); if (e && e.L.every(x => atomy(x[1])) && e.R.every(x => atomy(x[1])) && e.L.concat(e.R).some(x => x[0] > 1)) return rovnice(A, e); }
+  if (u) { const s = zUlohy(u); if (s) return scena(A, s); const e = u.puz ? { L: u.puz.L, R: u.puz.R } : rozeber(u.a); if (e && e.L.every(x => atomy(x[1])) && e.R.every(x => atomy(x[1])) && e.L.concat(e.R).some(x => x[0] > 1)) return rovnice(A, e); }
   if (SC[key]) return scena(A, SC[key]);
   return EQ[key] ? rovnice(A, rozeber(EQ[key])) : null;
 }

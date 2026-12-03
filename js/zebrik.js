@@ -5,6 +5,9 @@
 // Test nanečisto (žebříky s `casti`): úlohy ze všech částí bez nápověd → odhad bodů; slabé kroky jdou hned do opakování.
 // Základy (`zak`): 5× správně a výběr do 20 s, jinak se počítá půl – musí jít samy. Pořadí učení `ord` (základy dřív).
 // Papírový test: zapíšeš body po částech → části pod 60 % pošlou zvládnuté kroky hned do opakování.
+// Co přijde: body kroku v testu × (1 − odhad, jak ho umíš). Odhad = posledních 5 odpovědí + papírový test po částech; „Nevím“ a „Tipoval jsem“ = neumím.
+// Přepínač nahoře je podle PŘEDMĚTŮ a platí jen dnes; jinak vybírá appka (nejbližší test). Přípravu na test skládá autoPlan().
+import { vizual } from './sceny.js';
 const GAP = [1, 1, 2, 4, 8, 16, 30], KEY = 'k_zeb', NEED = 3, NEED_Z = 5;
 // limit pro „automaticky“: 20 s + čas na přečtení (dlouhé možnosti s rovnicemi ~ 40–60 s)
 const FASTOF = u => Math.min(60, 20 + Math.round(((u.q || '') + (u.o || []).join('')).replace(/<[^>]+>/g, '').length / 10));
@@ -13,16 +16,54 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
   const store = () => { A.ls.set(KEY, S); A.save(); };
   const k = (z, i) => `${z.id}:${i}`, st = key => S.st[key] || {};
   let V = null, T = null, P = null;   // P = zápis papírového testu   // V = aktuální úloha žebříku, T = běžící test nanečisto
-  const picked = () => S.pick && Z.find(z => z.id === S.pick);   // ručně zvolený žebřík (přepínač nahoře)
-  const due = () => { const out = []; for (const z of Z) if (!picked() || z === picked()) z.k.forEach((s, i) => { const r = st(k(z, i)); if (r.m && r.nx <= A.today()) out.push({ z, i }); }); return out; };
-  const ordOf = z => z.ord || z.k.map((_, i) => i), zak = (z, i) => !!(z.zak && z.zak.includes(i)), need = (z, i) => zak(z, i) ? NEED_Z : NEED;
+  let RV = 0;                            // kolik opakování šlo za sebou
+  const pickS = () => S.pickD === A.today() ? S.pickS : null;   // ručně zvolený předmět (jen na dnešek)
+  const zak = (z, i) => !!(z.zak && z.zak.includes(i)), need = (z, i) => zak(z, i) ? NEED_Z : NEED;
+  const partOf = (z, i) => (z.casti || []).find(c => c.k.includes(i)), papOf = z => S.tests.filter(t => t.z === z.id && t.pap && t.parts).slice(-1)[0];
+  const share = (z, c) => { const t = papOf(z); return t && t.parts[c.n] != null ? Math.min(1, t.parts[c.n] / c.b) : null; };
+  function umi(z, i) {                   // odhad 0–1, jak krok umíš
+    const r = st(k(z, i)), h = r.h || []; if (!r.seen && !r.m && !h.length) return 0;
+    let e = h.length ? h.reduce((a, x) => a + x[1], 0) / (h.length + 1) : r.m ? Math.min(.8, .3 + .1 * (r.b || 1)) : .1;
+    if (!r.m) e = Math.min(e, .6);
+    const c = partOf(z, i), p = c ? share(z, c) : null;
+    if (p != null && p < e) { const t = papOf(z), w = 1 / (1 + h.filter(x => x[0] > t.d).length / 2); e = w * p + (1 - w) * e; }   // papír má váhu, dokud ho nepřebijí novější odpovědi
+    return e;
+  }
+  const body = (z, i) => { const c = partOf(z, i); return c ? c.b / c.k.length : 100 / z.k.length; };
+  const zisk = (z, i) => body(z, i) * (zak(z, i) ? 1.5 : 1) * (1 - umi(z, i));
+  function ordOf(z) {                    // základy, pak části podle ztracených bodů v papírovém testu; uvnitř části pořadí žebříku
+    const o = z.ord || z.k.map((_, i) => i); if (!z.casti || !papOf(z)) return o;
+    const lost = i => { const c = partOf(z, i); return zak(z, i) ? 1e3 : c ? c.b * (1 - (share(z, c) ?? 0)) : 0; };
+    return [...o].sort((a, b) => lost(b) - lost(a));
+  }
   const curOf = z => { const i = ordOf(z).find(i => !st(k(z, i)).m); return i == null ? null : i; };
   const sorted = () => [...Z].sort((a, b) => (A.prio ? A.prio(a) - A.prio(b) : 0));
-  const active = () => { const p = picked(); return p && curOf(p) != null ? p : sorted().find(z => curOf(z) != null); };
-  function chips(box) {
-    if (Z.length < 2) return; const w = A.el('div', 'zb-chips'), cur = (V && V.z) || active();
-    for (const z of sorted()) { const b = A.el('button', 'zb-chip' + (cur === z ? ' on' : ''), z.n.split(' – ')[0]); b.type = 'button'; b.onclick = () => { S.pick = z.id; V = null; T = null; P = null; store(); A.redraw(); }; w.appendChild(b); }
+  const due = () => sorted().filter(z => !pickS() || z.s === pickS()).flatMap(z => z.k.map((_, i) => ({ z, i }))
+    .filter(({ i }) => { const r = st(k(z, i)); return r.m && r.nx <= A.today(); }).sort((a, b) => zisk(z, b.i) - zisk(z, a.i)));
+  const active = () => { const L = sorted(); return [...L.filter(z => z.s === pickS()), ...L].find(z => curOf(z) != null); };
+  function chips(box) {                  // předměty, ne žebříky
+    const ss = [...new Set(sorted().map(z => z.s))]; if (ss.length < 2) return; const w = A.el('div', 'zb-chips'), cur = ((V && V.z) || active() || {}).s;
+    for (const s of ss) { const b = A.el('button', 'zb-chip' + (cur === s ? ' on' : ''), A.subj(s)); b.type = 'button'; b.onclick = () => { S.pickS = s; S.pickD = A.today(); V = null; T = null; P = null; store(); A.redraw(); }; w.appendChild(b); }
     box.appendChild(w);
+  }
+  // příprava na test: co neumím, rozdělené na dny; zkušební test 4 dny předem, den předem jen opakování
+  function autoPlan(z) {
+    const t = A.test(z), td = A.today(), out = []; if (!t || t.day < td) return out; const D = t.day, lp = papOf(z);
+    const zk = z.casti && D - 4 >= td && !(lp && lp.d >= D - 5) ? D - 4 : null, slabe = ordOf(z).filter(i => umi(z, i) < .75), dny = [];
+    for (let d = td; d < D - 1; d++) if (zk == null || (d !== zk && d !== zk + 1)) dny.push(d);
+    // nejvýš 6 kroků denně: když se vše nevejde, zůstane to, co dá nejvíc bodů
+    const ber = new Set([...slabe].sort((a, b) => zisk(z, b) - zisk(z, a)).slice(0, 6 * dny.length)), todo = slabe.filter(i => ber.has(i)), zbyde = slabe.length - todo.length;
+    const n = Math.max(1, Math.ceil(todo.length / Math.max(1, dny.length))), se = Math.max(1, Math.floor(dny.length / Math.max(1, todo.length)));   // n kroků na den, nebo se dní na krok
+    let vic = 0;
+    dny.forEach((d, j) => {
+      if (j % se) return; const kr = todo.slice(j / se * n, (j / se + 1) * n); if (!kr.length) return;
+      if (d - td > 7) { vic += kr.length; return; }
+      out.push({ d, t: kr.slice(0, 3).map(i => z.k[i].n).join(' · ') + (kr.length > 3 ? ` · a ještě ${kr.length - 3}` : '') });
+    });
+    if (vic) out.push({ d: td + 8, t: `zbylé kroky (${vic}) podle toho, jak půjdou tyhle` });
+    if (zk != null) out.push({ d: zk, t: 'zkušební test na papír, celý a na čas; body zapiš v Učit → Další možnosti' }, { d: zk + 1, t: 'oprava podle klíče, pak nejslabší části' });
+    if (D - 1 >= td) out.push({ d: D - 1, t: 'jen opakování a tahák, žádná nová látka' + (zbyde ? `; na ${zbyde} kroků s nejmenším ziskem čas nevyjde` : '') });
+    out.push({ d: D, t: t.n }); return out.sort((a, b) => a.d - b.d);
   }
   const today = () => S.days[A.today()] || 0, streak = () => { let n = 0, d = A.today() - (today() ? 0 : 1); while (S.days[d]) { n++; d--; } return n; };
   const shuf = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -33,24 +74,27 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     S.st[key] = { ...r, us: [...us, u] }; return u;
   }
   function nextView() {
-    const d = due(); if (d.length) { const { z, i } = d[0]; V = { z, i, mode: 'q', u: pickItem(z, i), rev: true, t0: Date.now() }; return; }
-    const z = active(); if (!z) { V = null; return; }
+    const d = due(), z = active();       // po 3 opakováních jedna úloha nové látky, ať opakování nezablokuje postup
+    if (d.length && (RV < 3 || !z)) { RV++; const { z, i } = d[0]; V = { z, i, mode: 'q', u: pickItem(z, i), rev: true, t0: Date.now() }; return; }
+    RV = 0; if (!z) { V = null; return; }
     const i = curOf(z), r = st(k(z, i));
     V = r.seen ? { z, i, mode: 'q', u: pickItem(z, i), t0: Date.now() } : { z, i, mode: 'learn' };
   }
   function stepBack(why) {
-    const key = k(V.z, V.i), r = { ...st(key), bad: 0, ok: 0, seen: false }; S.st[key] = r;
+    const key = k(V.z, V.i), r = { ...st(key), bad: 0, ok: 0, seen: false, ts: Date.now() }; S.st[key] = r;
     const o = ordOf(V.z), pi = o[o.indexOf(V.i) - 1];
-    if (pi != null) { const pk = k(V.z, pi); S.st[pk] = { ...st(pk), m: false, ok: 0, seen: false }; V.msg = `${why} Vrátím tě o krok zpět („${V.z.k[pi].n}“), tam je základ, na kterém tohle stojí. Pak se sem vrátíš.`; }
+    if (pi != null) { const pk = k(V.z, pi); S.st[pk] = { ...st(pk), m: false, ok: 0, seen: false, ts: Date.now() }; V.msg = `${why} Vrátím tě o krok zpět („${V.z.k[pi].n}“), tam je základ, na kterém tohle stojí. Pak se sem vrátíš.`; }
     else V.msg = `${why} Projdeme krok znovu od vysvětlení.`;
     const L = A.ls.get('k_chybi', []); const u = V.z.k[V.i].u[V.u]; L.push({ t: V.z.id, n: 'krok ' + (V.i + 1), i: 0, x: `${V.z.k[V.i].n}: ${(u.q || '').replace(/<[^>]+>/g, '').slice(0, 90)}`, d: A.today() }); A.ls.set('k_chybi', L.slice(-200));
   }
   function answer(ok) {
     const key = k(V.z, V.i), r = { ...st(key) }, sec = (Date.now() - V.t0) / 1000; r.lu = V.u; r.ts = Date.now();
-    S.days[A.today()] = today() + 1; V.ok = ok; V.msg = '';
+    S.days[A.today()] = today() + 1; V.prev = st(key); V.ok = ok; V.msg = '';   // prev = stav před odpovědí (pro „Tipoval jsem“)
+    { const u = V.z.k[V.i].u[V.u], pul = u.o && (u.o.length <= 2 || sec > 60); r.h = [...(r.h || []), [A.today(), ok ? (pul ? .5 : 1) : 0]].slice(-5); }
     if (V.rev) {
       if (ok) { const slow = sec > (zak(V.z, V.i) ? FASTOF(V.z.k[V.i].u[V.u]) : 40); r.b = Math.min(6, (r.b || 1) + (slow ? 0 : 1)); r.nx = A.today() + GAP[r.b]; if (slow && zak(V.z, V.i)) V.msg = `Správně, ale ${Math.round(sec)} s – základ má jít sám. Přijde zas brzy.`; }
-      else { r.b = 1; r.nx = A.today() + 1; V.msg = 'Zítra to přijde znovu.'; }
+      else if ((r.b || 1) >= 3) { r.b = 1; r.nx = A.today() + 1; V.msg = 'Dřív ti to šlo, zítra to ověřím znovu.'; }
+      else { r.m = false; r.ok = 0; r.bad = 0; V.msg = 'Tohle ještě nesedí, krok se vrací do učení.'; }
       S.st[key] = r;
     } else if (ok) {
       const u0 = V.z.k[V.i].u[V.u], half = u0.o && u0.o.length <= 2;   // 2 možnosti = dá se uhodnout → jen půl
@@ -132,7 +176,7 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
   function foot(box) {
     box.appendChild(A.el('div', 'zb-foot note', `dnes ${today()} · série ${streak()} ${streak() === 1 ? 'den' : streak() > 1 && streak() < 5 ? 'dny' : 'dní'} · můžeš kdykoli skončit`));
     const more = document.createElement('details'); more.className = 'zb-more'; more.appendChild(A.el('summary', null, 'Další možnosti')); box.appendChild(more); const box0 = box; box = more;
-    for (const z of sorted().slice(0, 1)) if (z.casti) {
+    for (const z of [(V && V.z) || active() || sorted()[0]]) if (z.casti) {
       const L = S.tests.filter(t => t.z === z.id), last = L.filter(t => !t.pap).slice(-1)[0], lp = L.filter(t => t.pap).slice(-1)[0];
       const b = A.el('button', 'ghost uwide', `Test nanečisto: ${z.n.split(' – ')[0]} (20 otázek, bez nápověd)${last ? ` · minule ~${last.pts} b` : ''}`); b.type = 'button'; b.onclick = () => startTest(z); box.appendChild(b);
       const b2 = A.el('button', 'ghost uwide', `Zapsat body z papírového testu${lp ? ` · minule ${lp.pts} b` : ''}`); b2.type = 'button'; b2.onclick = () => { P = { z }; A.redraw(); window.scrollTo({ top: 0 }); }; box.appendChild(b2);
@@ -211,9 +255,11 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     }
     chips(box);
     const { z, i } = V, s = z.k[i], c = A.el('div', 'card ucard zb'), r = st(k(z, i));
-    c.appendChild(A.el('div', 'meta', `${z.n} · krok ${ordOf(z).indexOf(i) + 1}/${z.k.length}${zak(z, i) ? ' · základ' : ''}${V.rev ? ' · opakování' : r.ok ? ` · ${r.ok}/${need(z, i)}` : ''}`));
+    c.appendChild(A.el('div', 'meta', `${A.subj(z.s)} · krok ${ordOf(z).indexOf(i) + 1}/${z.k.length}${zak(z, i) ? ' · základ' : ''}${V.rev ? ' · opakování' : r.ok ? ` · ${r.ok}/${need(z, i)}` : ''}`));
+    { const t = A.test(z); c.appendChild(A.el('div', 'note zb-vaha', `${t ? t.n + (z.casti ? `: ~${Math.max(1, Math.round(body(z, i)))} b` : '') + ' · ' : ''}umíš asi ${Math.round(umi(z, i) * 100)} %`)); }
+    const viz = u => { const x = vizual(A, k(z, i), u); if (x) c.appendChild(x); return !!x; };   // dynamické vysvětlení (sceny.js)
     if (V.mode === 'learn') {
-      c.append(A.el('h2', 'zb-n', s.n), A.H('ucont zb-t', s.t));
+      c.append(A.el('h2', 'zb-n', s.n), A.H('ucont zb-t', s.t)); viz();
       if (s.v) c.append(A.el('div', 'meta', 'Vzor'), A.H('ucont zb-v', s.v));
       box.appendChild(c);
       box.appendChild(A.btns([['Zkusím to', 'primary', () => { S.st[k(z, i)] = { ...st(k(z, i)), seen: true }; store(); V = { z, i, mode: 'q', u: pickItem(z, i), t0: Date.now() }; A.redraw(); }]]));
@@ -223,6 +269,7 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
     if (V.mode === 'q') {
       if (u.o) { c.appendChild(optBtns(u, o => { V.pick = o; answer(o === u.a); })); box.appendChild(c); }
       else if (u.puz) { V.pz = V.pz || {}; c.appendChild(puzzle(u, V.pz, (ok, d) => { V.diag = d; answer(ok); })); box.appendChild(c); }
+      if (u.o || u.puz) box.appendChild(A.btns([['Nevím – vysvětli', 'ghost', () => { V.deep = true; answer(false); }]]));
       else {
         box.appendChild(c);
         if (V.shown) { c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a)); const w = why(u.p); if (w) c.append(A.el('div', 'meta', 'Postup'), w); }
@@ -231,34 +278,37 @@ export function initZeb(Z, A) {          // A = { el, H, btns, ls, today, toast,
       return foot(box);
     }
     // ---- zpětná vazba
-    c.appendChild(A.el('div', 'zb-res ' + (V.ok ? 'ok' : 'bad'), V.ok ? 'Správně' : 'Ne tak docela'));
+    c.appendChild(A.el('div', 'zb-res ' + (V.ok ? 'ok' : 'bad'), V.ok ? 'Správně' : V.deep ? 'Projdeme to' : 'Ne tak docela'));
     if (!V.ok && (u.o || u.puz)) c.append(A.el('div', 'meta', 'Správně je'), A.H('a', u.a));
     if (!V.ok && V.diag) c.appendChild(A.el('div', 'zb-msg', 'Co nesedělo: ' + V.diag));
     const w = why(u.p); if (w && (u.o || V.ok === false)) c.append(A.el('div', 'meta', V.ok ? 'Proč' : 'Postup krok za krokem'), w);
-    if (!V.ok && !V.rev) {
+    const maViz = !V.ok && viz(u);
+    if (!V.ok) {
       const others = s.u.map((x, j) => j).filter(j => j !== V.u && s.u[j].p);
       if (others.length) {                     // podobný vyřešený příklad
         const ex = s.u[others[(V.u * 7 + 3) % others.length]], d = A.el('div', 'zb-ex');
         d.append(A.el('div', 'meta', 'Podobný příklad, vyřešený'), A.H('ucont', ex.q), A.H('a', ex.a)); const wx = why(ex.p); if (wx) d.appendChild(wx); c.appendChild(d);
       }
-      if (V.deep) { c.append(A.el('div', 'meta', 'Vysvětlení kroku znovu'), A.H('ucont', s.t)); if (s.v) c.appendChild(A.H('ucont zb-v', s.v)); }
+      if (V.deep || V.rev) { const d = document.createElement('details'); d.className = 'zb-more'; d.open = !maViz; d.append(A.el('summary', null, 'Vysvětlení kroku znovu'), A.H('ucont', s.t)); if (s.v) d.appendChild(A.H('ucont zb-v', s.v)); c.appendChild(d); }
     }
     if (V.msg) c.appendChild(A.el('div', 'zb-msg', V.msg));
     box.appendChild(c);
     const nxt = () => { V = null; A.redraw(); window.scrollTo({ top: 0 }); };
-    if (!V.ok && !V.rev && !V.deep) box.appendChild(A.btns([['Rozumím – další', 'primary', nxt], ['Pořád nerozumím', 'ghost', () => { V.deep = true; stepBack('Dobře, zkusíme to jinak.'); store(); A.redraw(); }]]));
+    if (V.ok && u.o) box.appendChild(A.btns([['Další', 'primary', nxt], ['Tipoval jsem', 'ghost', () => { S.st[k(z, i)] = V.prev; S.days[A.today()] = today() - 1; V.deep = true; answer(false); }]]));
+    else if (!V.ok && !V.rev && !V.deep) box.appendChild(A.btns([['Rozumím – další', 'primary', nxt], ['Pořád nerozumím', 'ghost', () => { V.deep = true; stepBack('Dobře, zkusíme to jinak.'); store(); A.redraw(); }]]));
     else box.appendChild(A.btns([['Další', 'primary', nxt]]));
     foot(box);
   }
   return {
     has: () => Z.length > 0, draw,
-    pick(id) { S.pick = id; V = null; T = null; P = null; store(); }, picked: () => (picked() || active() || {}).id,
+    pick(id) { S.pickS = (Z.find(z => z.id === id) || {}).s; S.pickD = A.today(); V = null; T = null; P = null; store(); }, picked: () => (active() || {}).id,
     // přehled pro Mapu a Plán: pokrok po částech testu, opakování, poslední testy, další krok
     summary: () => sorted().map(z => {
       const m = i => !!st(k(z, i)).m, L = S.tests.filter(t => t.z === z.id), cur = curOf(z);
-      return { id: z.id, n: z.n, s: z.s, test: z.test, plan: z.plan || [], tot: z.k.length, done: z.k.filter((_, i) => m(i)).length,
-        dueN: due().filter(x => x.z === z).length, next: cur == null ? null : z.k[cur].n,
-        parts: [...(z.casti || [])].sort((a, b) => a.n.localeCompare(b.n)).map(c => ({ n: c.n, b: c.b, tot: c.k.length, done: c.k.filter(m).length })),
+      const um = L2 => L2.reduce((a, i) => a + umi(z, i), 0) / Math.max(1, L2.length);
+      return { id: z.id, n: z.n, s: z.s, temata: z.temata || [], plan: autoPlan(z), um: um(z.k.map((_, i) => i)), tot: z.k.length, done: z.k.filter((_, i) => m(i)).length,
+        dueN: z.k.filter((_, i) => m(i) && st(k(z, i)).nx <= A.today()).length, next: cur == null ? null : z.k[cur].n,
+        parts: [...(z.casti || [])].sort((a, b) => a.n.localeCompare(b.n)).map(c => ({ n: c.n, b: c.b, um: um(c.k) })),
         lp: L.filter(t => t.pap).slice(-1)[0], lm: L.filter(t => !t.pap).slice(-1)[0] };
     }),
     payload: () => JSON.stringify(S),
